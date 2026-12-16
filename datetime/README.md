@@ -13,7 +13,8 @@ Natural language date/time parser using a GLR parser with a yacc-generated gramm
 
 Calendar values retain the precision stated in the input. A whole year,
 month or day denotes its civil span. A dated clock requires a day and month;
-a clock can also stand alone with no date. Missing years can be filled from
+a clock or a clock interval with minutes can also stand alone with no date.
+The interval retains both printed clocks and timezone evidence. Missing years can be filled from
 the normal parse context. A range is invalid when the latest possible end is
 strictly earlier than the earliest possible start on a shared time basis.
 `Parse`, `ParseCandidates` and the windows parsed by `ParseBlock` share this

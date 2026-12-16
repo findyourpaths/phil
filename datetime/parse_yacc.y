@@ -310,11 +310,10 @@ DateTimeRange:
 | TIME_NAME TimeZoneOpt {$$ = NewRangeWithStart(NewDateTime(nil, NewTime($1, nil, nil, nil), $2))}
 
   // Time-only ranges: "5pm to 2am", "6:30pm - 9:30pm ET"
-  // Note: INT TimeSep INT Am/Pm variants are omitted — they create GLR conflicts
-  // with Time→DateTime reductions. Inputs like "6:30pm - 9:30pm" need preprocessing
-  // to reach these rules (e.g. by stripping weekday prefix that leaves only the time).
 | INT Am TimeZoneOpt RangeSepPlus Time TimeZoneOpt {$$ = NewRange(NewDateTime(nil, NewAMTime($1, nil, nil, nil), $3), NewDateTime(nil, $5, $6))}
 | INT Pm TimeZoneOpt RangeSepPlus Time TimeZoneOpt {$$ = NewRange(NewDateTime(nil, NewPMTime($1, nil, nil, nil), $3), NewDateTime(nil, $5, $6))}
+| INT TimeSep INT Am TimeZoneOpt TO Time TimeZoneOpt {$$ = NewRange(NewDateTime(nil, NewAMTime($1, $3, nil, nil), $5), NewDateTime(nil, $7, $8))}
+| INT TimeSep INT Pm TimeZoneOpt TO Time TimeZoneOpt {$$ = NewRange(NewDateTime(nil, NewPMTime($1, $3, nil, nil), $5), NewDateTime(nil, $7, $8))}
 | TIME_NAME TimeZoneOpt RangeSepPlus Time TimeZoneOpt {$$ = NewRange(NewDateTime(nil, NewTime($1, nil, nil, nil), $2), NewDateTime(nil, $4, $5))}
 
   // "May 28, Wednesday • 16:15 – 16:45"
@@ -404,6 +403,10 @@ DateTime:
 | Date INT TimeSep INT Pm TimeZoneOpt {$$ = NewDateTime($1, NewPMTime($2, $4, nil, nil), $6)}
 | Time TimeZoneOpt Date {$$ = NewDateTime($3, $1, $2)}
 | Time TimeZoneOpt DateTimeSepPlus Date {$$ = NewDateTime($4, $1, $2)}
+  // Keep the clock-first dated reductions reachable alongside the bare
+  // interval productions, just as date-first clocks inline these tokens.
+| INT TimeSep INT Am TimeZoneOpt Date {$$ = NewDateTime($6, NewAMTime($1, $3, nil, nil), $5)}
+| INT TimeSep INT Pm TimeZoneOpt Date {$$ = NewDateTime($6, NewPMTime($1, $3, nil, nil), $5)}
   // Time-only DateTime rules are at DateTimeRange level (not here) to avoid GLR
   // ambiguity with Time→DateTime paths. See DateTimeRange section below.
 // 9:00am 3rd Feb - 4th Feb 3:00pm 2023
