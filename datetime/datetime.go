@@ -7,8 +7,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/samber/lo"
 )
 
 var DateModeUnknown = ""
@@ -630,23 +628,6 @@ func NewDateTime(d *Date, t *Time, tz *TimeZone) *DateTime {
 		r.Date = NewDateFromRaw(r.Date, r.TimeZone)
 	}
 
-	// Do semantic check that we don't have gaps in the time scales (e.g. Month and Hour, but not Day).
-	if r.Date != nil && r.Date.Day != 0 {
-		bits := []bool{
-			r.Date.Year != 0,
-			int(r.Date.Month) != 0,
-			r.Date.Day != 0,
-			r.Time != nil && r.Time.Hour != 0,
-		}
-		start := lo.IndexOf(bits, true)
-		end := lo.LastIndexOf(bits, true)
-		for i := start; i < end; i++ {
-			if !bits[i] {
-				panic(fmt.Sprintf("semantic error: found gap in DateTime at i: %d in YMDH bits: %#v\n", i, bits))
-			}
-		}
-	}
-
 	return r
 }
 
@@ -853,6 +834,9 @@ type Time struct {
 	// start time inherit the end's explicit PM ("6:00 - 7:30 pm" means 6 PM);
 	// it is presentation metadata and does not affect String().
 	MeridiemImplied bool
+
+	// precision is the width of the clock value stated in the input.
+	precision time.Duration
 }
 
 // String returns the date in the format described in ParseTime. If Nanoseconds
@@ -1301,7 +1285,19 @@ func NewTime(hourAny any, minuteAny any, secondAny any, nsAny any) *Time {
 	minute := findInt(minuteUnit, minuteAny)
 	second := findInt(secondUnit, secondAny)
 	ns := findInt(nsUnit, nsAny)
-	return &Time{Hour: hour, Minute: minute, Second: second, Nanosecond: ns, MeridiemImplied: hour >= 1 && hour <= 12}
+	precision := time.Hour
+	switch {
+	case nsAny != nil:
+		precision = time.Nanosecond
+	case secondAny != nil:
+		precision = time.Second
+	case minuteAny != nil:
+		precision = time.Minute
+	}
+	return &Time{
+		Hour: hour, Minute: minute, Second: second, Nanosecond: ns,
+		MeridiemImplied: hour >= 1 && hour <= 12, precision: precision,
+	}
 }
 
 // NewTime24 builds a Time from notation that is 24-hour by definition

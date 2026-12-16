@@ -43,11 +43,6 @@ var DateForMar04 = &Date{Month: 3, Day: 4}
 
 // --- Date fixtures (year-only and year-month) ---
 
-var DateFor2023 = &Date{Year: 2023}
-var DateFor2024 = &Date{Year: 2024}
-var DateFor2023Feb = &Date{Year: 2023, Month: 2}
-var DateFor2023Mar = &Date{Year: 2023, Month: 3}
-
 // --- Date fixtures (year-month-day, sorted) ---
 
 var DateFor2023Feb01 = NewRawDateFromYMD(2023, 2, 1)
@@ -74,7 +69,6 @@ var DateRangesForFeb03 = NewRangesWithStartDates(DateForFeb03)
 var DateRangesFromFeb02ToFeb05 = NewRangesWithStartEndDates(DateForFeb02, DateForFeb05)
 var DateRangesFromFeb03ToFeb04 = NewRangesWithStartEndDates(DateForFeb03, DateForFeb04)
 var DateRangesForMar02 = NewRangesWithStartDates(DateForMar02)
-var DateRangesFor2023Feb = NewRangesWithStartDates(DateFor2023Feb)
 var DateRangesFor2023Feb03 = NewRangesWithStartDates(DateFor2023Feb03)
 var DateRangesFor2023Mar02 = NewRangesWithStartDates(DateFor2023Mar02)
 var DateRangesFrom2023Feb03To2023Feb04 = NewRangesWithStartEndDates(DateFor2023Feb03, DateFor2023Feb04)
@@ -146,9 +140,10 @@ type parseTest struct {
 	minDT       *DateTime
 	defaultYear int
 
-	in   string
-	want *DateTimeRanges
-	skip string // non-empty: run parse, if passes t.Fatalf("REMOVE SKIP"), else t.Skip(reason)
+	in      string
+	want    *DateTimeRanges
+	wantErr string
+	skip    string // non-empty: run parse, if passes t.Fatalf("REMOVE SKIP"), else t.Skip(reason)
 }
 
 var parseTestDefaultLocation = mustLoadLocation("America/New_York")
@@ -353,8 +348,8 @@ func TestParse(t *testing.T) {
 
 		// ISO 8601 format
 
-		{in: "2023", want: NewRangesWithStartDates(DateFor2023)},
-		{in: "2023-02", want: NewRangesWithStartDates(DateFor2023Feb)},
+		{in: "2023", want: NewRangesWithStartDates(&Date{Year: 2023})},
+		{in: "2023-02", want: NewRangesWithStartDates(&Date{Year: 2023, Month: time.February})},
 		{in: "2023-02-03", want: DateRangesFor2023Feb03},
 		{in: "2023-02-03T", want: DateRangesFor2023Feb03},
 		// {in: "2023-02-03T12", want: NewRangesWithStartDateTimes(dt(DateFor2023Feb03, TimeFor12PM, nil))},
@@ -404,7 +399,7 @@ func TestParse(t *testing.T) {
 		{in: "Friday, 3-Feb-2023", want: DateRangesFor2023Feb03},
 
 		// MY
-		{in: "Feb 2023", want: DateRangesFor2023Feb},
+		{in: "Feb 2023", want: NewRangesWithStartDates(&Date{Year: 2023, Month: time.February})},
 
 		// Both
 		{in: "02.03", want: DateRangesForFeb03, dateMode: DateModeNorthAmerican},
@@ -550,9 +545,10 @@ func TestParse(t *testing.T) {
 		// M
 		{in: "Feb - Mar", want: NewRangesWithStartEndDates(DateForFeb, DateForMar)},
 		// Y
-		{in: "2023 - 2024", want: NewRangesWithStartEndDates(DateFor2023, DateFor2024)},
+		{in: "2023 - 2024", want: NewRangesWithStartEndDates(&Date{Year: 2023}, &Date{Year: 2024})},
 		// MY
-		{in: "Feb 2023 - Mar 2023", want: NewRangesWithStartEndDates(DateFor2023Feb, DateFor2023Mar)},
+		{in: "Feb 2023 - Mar 2023", want: NewRangesWithStartEndDates(
+			&Date{Year: 2023, Month: time.February}, &Date{Year: 2023, Month: time.March})},
 		// YMD
 		{in: "2023, Feb 3 - 2023, Feb 4", want: DateRangesFrom2023Feb03To2023Feb04},
 
@@ -772,7 +768,7 @@ func TestParse(t *testing.T) {
 
 		{in: "814-555-1212", want: nil},
 		{in: "814-555-1212 x123", want: nil},
-		{in: "102 W. Mahoning Street. Punxsutawney, PA 15767", want: nil},
+		{in: "102 W. Mahoning Street. Punxsutawney, PA 15767", wantErr: "failed bounds check"},
 		// Need to fix these
 		{in: "We may request cookies to be set on your device.", want: nil},
 		{in: "Winter Retreat for 6-12th graders!", want: nil},
@@ -1156,8 +1152,11 @@ func TestParseDefaultTimezone(t *testing.T) {
 		assertStartTZ(t, got, "", "", "-07:00")
 	}
 
-	if _, err := Parse("2026-12-01T10:30:00-07:00", ParseOptions{DefaultLocation: pacific}); err == nil {
-		t.Fatalf("conflicting numeric offset returned nil error")
+	const conflict = "2026-12-01T10:30:00-07:00"
+	candidates, err := ParseCandidates(conflict, ParseOptions{DefaultLocation: pacific})
+	if err != nil || len(candidates) == 0 || candidates[0].Err == nil ||
+		!strings.Contains(candidates[0].Err.Error(), "does not match DefaultLocation") {
+		t.Fatalf("conflicting numeric offset returned %v, %v; want an error on the leading reading", candidates, err)
 	}
 
 	if _, err := Parse("June 1, 2026 10:30 am PT", ParseOptions{}); err != nil {
@@ -1223,7 +1222,9 @@ func TestClearParseCache(t *testing.T) {
 	assertStartDate(t, first, 2026, time.June, 3)
 
 	cacheMutex.Lock()
-	cache[parseCacheKey("June 3, 2026", ParseOptions{})] = NewRangesWithStartDates(NewRawDateFromYMD(1999, 1, 1))
+	cache[cachedParseKey{input: parseCacheKey("June 3, 2026", ParseOptions{}), selection: firstValid}] = []Candidate{
+		{Ranges: NewRangesWithStartDates(NewRawDateFromYMD(1999, 1, 1))},
+	}
 	cacheMutex.Unlock()
 
 	ClearParseCache()
@@ -1465,6 +1466,12 @@ func testParseFn(t *testing.T, tc parseTest) func(*testing.T) {
 	return func(t *testing.T) {
 		opts := parseTestOptions(t, tc)
 		got, err := Parse(tc.in, opts)
+		if tc.wantErr != "" {
+			if got != nil || err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("Parse(%q) = %v, %v; want error containing %q", tc.in, got, err, tc.wantErr)
+			}
+			return
+		}
 		if err != nil {
 			if tc.skip != "" {
 				t.Skip(tc.skip)
@@ -1480,7 +1487,7 @@ func testParseFn(t *testing.T, tc parseTest) func(*testing.T) {
 
 		want := cloneDateTimeRanges(tc.want)
 		applyParseTestDefaults(t, want, opts, tc.in)
-		diff := cmp.Diff(got, want, cmpopts.IgnoreUnexported(Date{}))
+		diff := cmp.Diff(got, want, cmpopts.IgnoreUnexported(Date{}, Time{}))
 
 		if tc.skip != "" {
 			if diff == "" {

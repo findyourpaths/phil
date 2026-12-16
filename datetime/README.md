@@ -4,11 +4,22 @@ Natural language date/time parser using a GLR parser with a yacc-generated gramm
 
 ## Key Types/Functions
 
-- `Parse(input, ParseOptions) (*DateTimeRanges, error)` — main entry point; parses a string into structured date/time ranges
+- `Parse(input, ParseOptions) (*DateTimeRanges, error)` — returns the first error-free reading. If every reading fails, returns the highest-ranked reading's error.
 - `DateTimeRanges` — top-level result: a list of `DateTimeRange` items with optional `Recurrence`
+- `ParseCandidates(input, ParseOptions)` — all readings in parser rank order. Each `Candidate` contains its own value and error.
 - `DateTimeRange` — a start/end `DateTime` pair
 - `DateTime` — a `Date` + `Time` + `TimeZone`
 - `datetimeLexer` — tokenizer that preprocesses input (boundary splitting, weekday stripping, IANA tz extraction) then scans tokens for the GLR parser
+
+Calendar values retain the precision stated in the input. A whole year,
+month or day denotes its civil span. A dated clock requires a day and month;
+a clock can also stand alone with no date. Missing years can be filled from
+the normal parse context. A range is invalid when the latest possible end is
+strictly earlier than the earliest possible start on a shared time basis.
+`Parse`, `ParseCandidates` and the windows parsed by `ParseBlock` share this
+validation. An explicit offset that conflicts with the default location
+rejects the reading. Each block window checks its first grammar interpretation
+before growing the window.
 
 ## Architecture
 
@@ -37,8 +48,8 @@ Semantic actions (parse_yacc.y → parse_yacc.go)
     ▼
 Parse() result selection (parse.go)
   - Iterates roots (sorted by numTerms desc), takes first without error
-  - Resolves missing years via minimumDateTime
-  - Caches results by (minDateTime, dateMode, input)
+  - Resolves missing years via the ordinary defaults and validates partial calendar values
+  - Caches results by input, parse options and result selection
 ```
 
 ## Files
@@ -89,7 +100,7 @@ Key design decisions:
 - **Debug a parse**: `DEBUG=true go test -v -run 'TestParse/192' ./phil/datetime/` — prints full GLR trace (token shifts, reductions, parser forks, result ranking)
 - **`skip` field in test cases**: if non-empty, test runs parse but skips on failure; fatals with "REMOVE SKIP" if it unexpectedly passes
 - **Global state**: `minimumDateTime` and `parseDateMode` are protected by `parseMutex` — Parse() is goroutine-safe but serialized
-- **Backwards ranges fail parsing**: when one range has complete start/end dates and its end date precedes its start date, `Parse` returns a semantic error. Separate items may be mentioned out of order, and an overnight time ending earlier on a later date remains valid; callers own ordinary parse-failure recovery rather than repairing dates here.
+- **Range validation**: separate occurrences may be mentioned out of order. Overnight clocks on consecutive dates are valid ranges. The validator uses span bounds for checking and returns the original parsed endpoint precision.
 - **Authored range years precede defaults**: propagate raw date endpoints before constructing resolved date/time endpoints; explicit-year adjacent range lists consume each range's trailing year locally.
 - **Multi-month comma day lists remain dates**: the existing comma normalizer admits a second comma-separated list of at most 31 days and presents the shared-year conjunction to the existing grammar. The real Professional Pairs input preserves four explicit 2026 date-only items even under a different default year, without inventing clocks or extending Paths' block fallback.
 - **Block windows preserve conjoined shared-year days**: before treating the next month as a new expression or accepting a default-complete first day, pass the bounded existing `Month Day and Month Day Year` shape intact to the grammar. Unrelated entries retain ordinary next-anchor boundaries; no year is propagated across arbitrary prose.

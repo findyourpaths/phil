@@ -50,18 +50,19 @@ var defaultMinDT = &datetime.DateTime{
 // Optional:      # nil                           — parser returns nil
 // Optional:      # broken                        — known broken, skip
 // Optional:      # ERROR: <msg>                  — ical conversion error
+// Optional:      # PARSE ERROR: <msg>            — parser rejection
 //
 // First non-comment line begins the expected ICS body.
 
 // goldenTestCase holds the data parsed from a golden file's comment header.
 type goldenTestCase struct {
-	input     string
-	dateMode  string
-	minDT     *datetime.DateTime // nil = use defaultMinDT
-	wantNil   bool
-	broken    bool
-	wantError string // non-empty if "# ERROR: ..."
-	body      string // everything after the comment header
+	input      string
+	dateMode   string
+	minDT      *datetime.DateTime // nil = use defaultMinDT
+	wantNil    bool
+	broken     bool
+	parseError string
+	body       string // everything after the comment header
 }
 
 // isBodyMarker returns true if a line marks the start of the golden file body.
@@ -69,6 +70,7 @@ func isBodyMarker(line string) bool {
 	return strings.HasPrefix(line, "BEGIN:") ||
 		line == "# nil" ||
 		line == "# broken" ||
+		strings.HasPrefix(line, "# PARSE ERROR: ") ||
 		strings.HasPrefix(line, "# ERROR: ")
 }
 
@@ -78,7 +80,7 @@ func isBodyMarker(line string) bool {
 // The file has two sections:
 //   - Header: input string (line 1), optional directives (dateMode, minDT)
 //   - Body: everything from the first body marker onward (BEGIN:VCALENDAR,
-//     "# nil", "# broken", or "# ERROR: ...")
+//     "# nil", "# broken", "# PARSE ERROR: ...", or "# ERROR: ...")
 //
 // The input string may span multiple lines (e.g., embedded \n). Lines between
 // the first comment and the first body marker that aren't directives are
@@ -150,6 +152,8 @@ func parseGoldenFile(path string) (*goldenTestCase, error) {
 			tc.wantNil = true
 		case bodyLine == "# broken":
 			tc.broken = true
+		case strings.HasPrefix(bodyLine, "# PARSE ERROR: "):
+			tc.parseError = strings.TrimPrefix(bodyLine, "# PARSE ERROR: ")
 		default:
 			// ICS content or ERROR line — store as body for comparison.
 			tc.body = strings.Join(lines[bodyStart:], "\n")
@@ -256,11 +260,12 @@ func normalizeICS(s string) string {
 var slugRE = regexp.MustCompile(`[^a-z0-9_-]+`)
 
 type testInput struct {
-	in       string
-	dateMode string
-	minDT    *datetime.DateTime
-	wantNil  bool
-	isBroken bool
+	parseError string
+	in         string
+	dateMode   string
+	minDT      *datetime.DateTime
+	wantNil    bool
+	isBroken   bool
 }
 
 func goldenName(i int, tc testInput) string {
@@ -348,6 +353,12 @@ func TestIntegration_ParseToICS(t *testing.T) {
 			}
 
 			parsed, parseErr := datetime.Parse(tc.input, parseOptions(tc.input, minDT, tc.dateMode))
+			if tc.parseError != "" {
+				if parsed != nil || parseErr == nil || !strings.Contains(parseErr.Error(), tc.parseError) {
+					t.Fatalf("Parse(%q) = %v, %v; want error containing %q", tc.input, parsed, parseErr, tc.parseError)
+				}
+				return
+			}
 			if parseErr != nil {
 				t.Fatalf("Parse error: %v", parseErr)
 			}
@@ -600,8 +611,8 @@ func generateGoldenFiles(t *testing.T) {
 		{in: "Date:Fri 03 Feb, Time:3.00pm"},
 		{in: "Friday 3 Feb 3:00pm (doors) | 11pm (curfew)"},
 		{in: "Fri, 02.03.2023 - 15:00"},
-		{in: "Thu, 02.03.2023 - 15:00"},
-		{in: "Fri, 03.02.2023 - 15:00"},
+		{in: "Thu, 02.03.2023 - 15:00", parseError: "invalid calendar date"},
+		{in: "Fri, 03.02.2023 - 15:00", parseError: "invalid calendar date"},
 		{in: "Thu, 03.02.2023 - 15:00"},
 
 		// Date Time - MDYT
@@ -728,6 +739,16 @@ func generateGoldenFiles(t *testing.T) {
 		}
 
 		parsed, err := datetime.Parse(tc.in, parseOptions(tc.in, minDT, tc.dateMode))
+		if tc.parseError != "" {
+			if parsed != nil || err == nil || !strings.Contains(err.Error(), tc.parseError) {
+				t.Fatalf("[%d] Parse(%q) = %v, %v; want error containing %q", i, tc.in, parsed, err, tc.parseError)
+			}
+			content := header + "# PARSE ERROR: " + tc.parseError + "\n"
+			if err := os.WriteFile(golden, []byte(content), 0o644); err != nil {
+				t.Fatalf("failed to write golden file: %v", err)
+			}
+			continue
+		}
 		if err != nil {
 			t.Fatalf("[%d] Parse error for %q: %v", i, tc.in, err)
 		}

@@ -1,7 +1,7 @@
 package datetime
 
 import (
-	"strings"
+	"errors"
 	"testing"
 	"time"
 )
@@ -31,9 +31,9 @@ func TestParsePreservesYearBeforeWeekday(t *testing.T) {
 
 func TestWeekdayCountNormalizationPreservesExplicitRanges(t *testing.T) {
 	opts := ParseOptions{MinDateTime: &DateTime{Date: &Date{Year: 2026, Month: time.August, Day: 8}}, DefaultYear: 2026}
-	_, err := Parse("Saturday, March 6th, 2027 - Sunday, March 8th, 2026", opts)
-	if err == nil || !strings.Contains(err.Error(), "precedes range start") {
-		t.Fatalf("backwards explicit range error = %v", err)
+	backwards, err := ParseCandidates("Saturday, March 6th, 2027 - Sunday, March 8th, 2026", opts)
+	if err != nil || len(backwards) == 0 || !errors.Is(backwards[0].Err, ErrBackwardsRange) {
+		t.Fatalf("backwards explicit range = %v, %v; want an error on the leading reading", backwards, err)
 	}
 	got, err := Parse("September 29, 2026 - October 1, 2026", opts)
 	if err != nil || got == nil || got.String() != "2026-09-29 - 2026-10-01" {

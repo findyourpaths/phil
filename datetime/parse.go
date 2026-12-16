@@ -1,6 +1,7 @@
 package datetime
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"regexp"
@@ -42,14 +43,27 @@ func debugf(format string, args ...any) {
 
 var timezoneTZ = timezone.New()
 
-var cache = map[string]*DateTimeRanges{}
+type parseSelection uint8
+
+const (
+	firstValid parseSelection = iota
+	firstInterpreted
+	allCandidates
+)
+
+type cachedParseKey struct {
+	input     string
+	selection parseSelection
+}
+
+var cache = map[cachedParseKey][]Candidate{}
 var cacheMutex sync.RWMutex
 
 // ClearParseCache drops cached Parse results. Long-running authoring processes
 // use this to isolate exploratory parser calls from later deterministic passes.
 func ClearParseCache() {
 	cacheMutex.Lock()
-	cache = map[string]*DateTimeRanges{}
+	cache = map[cachedParseKey][]Candidate{}
 	cacheMutex.Unlock()
 }
 
@@ -121,7 +135,46 @@ func looksLikeDate(s string) bool {
 	return false
 }
 
-func Parse(in string, opts ParseOptions) (rngs *DateTimeRanges, err error) {
+// ErrBackwardsRange identifies a range whose end date precedes its start.
+var ErrBackwardsRange = errors.New("range end precedes range start")
+
+// Candidate is a ranked reading with the error from interpreting or checking it.
+// Ranges may be present even when the reading fails a semantic check.
+type Candidate struct {
+	Ranges *DateTimeRanges
+	Err    error
+}
+
+// Parse returns the first error-free reading, or the highest-ranked reading's
+// error if every reading fails. No readings and no parser error yield nil, nil.
+func Parse(in string, opts ParseOptions) (*DateTimeRanges, error) {
+	candidates, err := parse(in, opts, firstValid)
+	if len(candidates) == 0 {
+		return nil, err
+	}
+	if candidates[0].Err != nil {
+		return nil, candidates[0].Err
+	}
+	return candidates[0].Ranges, nil
+}
+
+// ParseCandidates returns every reading in parser rank order, including readings
+// with errors. Its separate error reports failure to produce the ordered results.
+func ParseCandidates(in string, opts ParseOptions) ([]Candidate, error) {
+	return parse(in, opts, allCandidates)
+}
+
+// parseBlockExpression checks the first interpretation of a block window.
+// A rejected window leaves its text available for the block scanner to grow.
+func parseBlockExpression(in string, opts ParseOptions) (*DateTimeRanges, error) {
+	candidates, err := parse(in, opts, firstInterpreted)
+	if len(candidates) == 0 {
+		return nil, err
+	}
+	return candidates[0].Ranges, candidates[0].Err
+}
+
+func parse(in string, opts ParseOptions, selection parseSelection) (candidates []Candidate, err error) {
 	if err := validateDateMode(opts.DateMode); err != nil {
 		return nil, err
 	}
@@ -134,41 +187,35 @@ func Parse(in string, opts ParseOptions) (rngs *DateTimeRanges, err error) {
 
 	// Handle ISO 8601 YYYY-MM format directly (e.g. "2023-02") since the GLR
 	// parser misinterprets the "-" as a range separator.
-	if yearMonthRE.MatchString(strings.TrimSpace(in)) {
-		year, _ := strconv.Atoi(in[:4])
-		month, _ := strconv.Atoi(in[5:7])
+	if text := strings.TrimSpace(in); yearMonthRE.MatchString(text) {
+		year, _ := strconv.Atoi(text[:4])
+		month, _ := strconv.Atoi(text[5:7])
 		rs := NewRangesWithStartDates(&Date{Year: year, Month: time.Month(month)})
-		if err := stampDateTimeRangesDefaultTZ(rs, opts.DefaultLocation); err != nil {
-			return nil, err
+		candidate := Candidate{Ranges: rs}
+		if month == 0 {
+			// This syntax printed the month explicitly.
+			candidate.Err = fmt.Errorf("semantic error: invalid calendar date %q", text)
+		} else {
+			candidate.Err = validateCandidate(rs, nil, opts)
 		}
-		return rs, nil
+		return []Candidate{candidate}, nil
 	}
 
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			slog.Warn("in Parse(), got a panic trying to extract", "in", in, "err", recovered)
-			rngs = nil
+			candidates = nil
 			err = fmt.Errorf("phil.Parse: panic parsing %q: %v", in, recovered)
 		}
 	}()
 
-	key := parseCacheKey(in, opts)
+	key := cachedParseKey{input: parseCacheKey(in, opts), selection: selection}
 	cacheMutex.RLock()
 	r, found := cache[key]
 	cacheMutex.RUnlock()
 	if found {
-		return r.Clone(), nil
+		return cloneCandidates(r), nil
 	}
-
-	// if minDT == nil {
-	// 	// Set this so we don't get null pointer references for year and time zone.
-	// 	minDT = &DateTime{}
-	// }
-
-	// parseYear = year
-	// if parseYear == 0 {
-	// 	parseYear = time.Now().Year()
-	// }
 
 	// Lock to protect global variables (minimumDateTime, parseDateMode) that are
 	// read by functions called during GLR parsing via reflection-based actions.
@@ -194,7 +241,7 @@ func Parse(in string, opts ParseOptions) (rngs *DateTimeRanges, err error) {
 	}
 	lexer := NewDatetimeLexer(in)
 	if lexer.root != nil {
-		return finalizeParseResult(lexer.root, lexer.recurrence, opts, key)
+		return []Candidate{{Ranges: lexer.root, Err: validateCandidate(lexer.root, lexer.recurrence, opts)}}, nil
 	}
 	roots, err := glr.Parse(g, lexer)
 	if yyDebug == 3 {
@@ -208,31 +255,58 @@ func Parse(in string, opts ParseOptions) (rngs *DateTimeRanges, err error) {
 		return nil, nil // fmt.Errorf("no datetime ranges found in %q", in)
 	}
 
-	var rsAny any
+readings:
 	for i, root := range roots {
-		var err error
-		rsAny, err = glr.GetParseNodeValue(g, root, "")
-		debugf("root[%d]: score=%s err=%v rsAny=%v\n", i, root, err, rsAny)
-		if err == nil {
-			break
+		value, candidateErr := glr.GetParseNodeValue(g, root, "")
+		rs, _ := value.(*DateTimeRanges)
+		if candidateErr == nil {
+			if rs != nil {
+				candidateErr = validateCandidate(rs, lexer.recurrence, opts)
+			} else {
+				candidateErr = errors.New("grammar reading has no datetime value")
+			}
+		}
+		debugf("root[%d]: score=%s err=%v value=%v\n", i, root, candidateErr, rs)
+		candidate := Candidate{Ranges: rs, Err: candidateErr}
+		switch selection {
+		case allCandidates:
+			candidates = append(candidates, candidate)
+		case firstInterpreted:
+			if rs != nil {
+				candidates = []Candidate{candidate}
+				break readings
+			}
+		case firstValid:
+			if candidateErr == nil {
+				candidates = []Candidate{candidate}
+				break readings
+			}
+			if i == 0 {
+				candidates = []Candidate{candidate}
+			}
 		}
 	}
 
-	var rs *DateTimeRanges
-	if rsAny == nil {
-		return nil, nil
-	}
-
-	rs = rsAny.(*DateTimeRanges)
-	return finalizeParseResult(rs, lexer.recurrence, opts, key)
+	cacheMutex.Lock()
+	cache[key] = cloneCandidates(candidates)
+	cacheMutex.Unlock()
+	return candidates, nil
 }
 
-func finalizeParseResult(rs *DateTimeRanges, recurrence *Recurrence, opts ParseOptions, key string) (*DateTimeRanges, error) {
+func cloneCandidates(candidates []Candidate) []Candidate {
+	out := make([]Candidate, len(candidates))
+	for i, candidate := range candidates {
+		out[i] = Candidate{Ranges: candidate.Ranges.Clone(), Err: candidate.Err}
+	}
+	return out
+}
+
+func validateCandidate(rs *DateTimeRanges, recurrence *Recurrence, opts ParseOptions) error {
 	// Attach recurrence captured from preprocessing (e.g., stripped plural weekday).
 	// Only attach to single-range results — multi-range results are already expanded
 	// and the recurrence is just informational (would cause ICS expansion errors).
 	if recurrence != nil && rs.Recurrence == nil && len(rs.Items) <= 1 {
-		rs.Recurrence = recurrence
+		rs.Recurrence = recurrence.Clone()
 	}
 
 	// Resolve missing years using minimumDateTime. Grammar actions like
@@ -240,8 +314,11 @@ func finalizeParseResult(rs *DateTimeRanges, recurrence *Recurrence, opts ParseO
 	// setNewDateYear). NewRange propagates year across start/end within a
 	// range, but day-list items (DayPlus1 Month without Year) have no range
 	// partner to inherit from. Fix them here after all parsing is complete.
-	if parseCtx.defaultYear != 0 || parseCtx.minimumDateTime != nil {
+	if opts.DefaultYear != 0 || opts.MinDateTime != nil {
 		for _, item := range rs.Items {
+			if item == nil {
+				continue
+			}
 			if item.Start != nil && item.Start.Date != nil && item.Start.Date.Year == 0 &&
 				item.Start.Date.Month != 0 && item.Start.Date.Day != 0 {
 				setNewDateYear(item.Start.Date)
@@ -254,58 +331,89 @@ func finalizeParseResult(rs *DateTimeRanges, recurrence *Recurrence, opts ParseO
 	}
 
 	if err := stampDateTimeRangesDefaultTZ(rs, opts.DefaultLocation); err != nil {
-		return nil, err
+		return err
 	}
 
-	// A result containing a backwards range is a failed parse, never a
-	// returned value: a schedule is not printed with its end date before its
-	// start date, so such a reading is invalid. (Item ORDER across separate
-	// items is deliberately not checked: prose legitimately mentions dates
-	// out of order — "kicks off March 2nd, applications through February
-	// 1st".) Recovery belongs to the caller's general parse-failure handling
-	// (e.g. re-presenting the full text through ParseBlock), never to repair
-	// here.
 	for _, item := range rs.Items {
-		if rangeEndsBeforeStart(item) {
-			return nil, fmt.Errorf("semantic error: range end %s precedes range start %s", item.End, item.Start)
+		if item == nil {
+			continue
+		}
+		startLoc, endLoc := endpointLocation(item.Start), endpointLocation(item.End)
+		if startLoc == nil || endLoc == nil {
+			// Compare civil values when there is no shared instant basis.
+			startLoc, endLoc = time.UTC, time.UTC
+		}
+		start, _, err := calendarSpan(item.Start, startLoc)
+		if err != nil {
+			return err
+		}
+		_, end, err := calendarSpan(item.End, endLoc)
+		if err != nil {
+			return err
+		}
+		// Separate ranges can legitimately be listed out of order.
+		if hasCalendarYear(item.Start) && hasCalendarYear(item.End) && end.Before(start) {
+			return fmt.Errorf("semantic error: %w (%s before %s)", ErrBackwardsRange, item.End, item.Start)
 		}
 	}
-
-	debugf("rs: %#v\n", rs)
-	cacheMutex.Lock()
-	cache[key] = rs.Clone()
-	cacheMutex.Unlock()
-	return rs, nil
+	return nil
 }
 
-// rangeEndsBeforeStart reports whether rng carries complete start and end
-// dates with the end date strictly before the start date. Comparison is
-// date-level only: an end time earlier than the start time on the same or a
-// later date remains valid (overnight ranges).
-func rangeEndsBeforeStart(rng *DateTimeRange) bool {
-	if rng == nil || rng.Start == nil || rng.End == nil {
-		return false
-	}
-	return dateStrictlyBefore(rng.End.Date, rng.Start.Date)
+func hasCalendarYear(dt *DateTime) bool {
+	return dt != nil && dt.Date != nil && dt.Date.Year != 0
 }
 
-// dateStrictlyBefore reports whether a is strictly before b, comparing only
-// when both dates are complete (year, month, and day all set).
-func dateStrictlyBefore(a, b *Date) bool {
-	if a == nil || b == nil {
-		return false
+func endpointLocation(dt *DateTime) *time.Location {
+	if dt == nil || dt.TimeZone == nil {
+		return nil
 	}
-	if a.Year == 0 || a.Month == 0 || a.Day == 0 ||
-		b.Year == 0 || b.Month == 0 || b.Day == 0 {
-		return false
+	if name := dt.TimeZone.IANAName(); name != "" {
+		loc, _ := time.LoadLocation(name)
+		return loc
 	}
-	if a.Year != b.Year {
-		return a.Year < b.Year
+	if offset, err := time.Parse("Z07:00", dt.TimeZone.Offset); err == nil {
+		_, seconds := offset.Zone()
+		return time.FixedZone(dt.TimeZone.Offset, seconds)
 	}
-	if a.Month != b.Month {
-		return a.Month < b.Month
+	return nil
+}
+
+// calendarSpan checks a dated value's precision and gives its inclusive bounds
+// for comparison. Clock-only and unresolved yearless values stay unanchored.
+func calendarSpan(dt *DateTime, loc *time.Location) (first, last time.Time, err error) {
+	if dt == nil || dt.Date == nil {
+		return first, last, nil
 	}
-	return a.Day < b.Day
+	date := dt.Date
+	if (date.Month == 0 && date.Day != 0) ||
+		(dt.Time != nil && (date.Month == 0 || date.Day == 0)) {
+		return first, last, fmt.Errorf("semantic error: invalid calendar date %s: gap in endpoint precision", date)
+	}
+	year := date.Year
+	if year == 0 {
+		year = 2000 // Check that the month and day could exist in a leap year.
+	}
+	month, day := max(date.Month, time.January), max(date.Day, 1)
+	civil := time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+	if date.Year < 0 || date.Month < 0 || date.Day < 0 || civil.Month() != month || civil.Day() != day {
+		return first, last, fmt.Errorf("semantic error: invalid calendar date %s", date)
+	}
+	if date.Year == 0 {
+		return first, last, nil
+	}
+
+	first = time.Date(year, month, day, 0, 0, 0, 0, loc)
+	switch {
+	case date.Month == 0:
+		return first, first.AddDate(1, 0, 0).Add(-time.Nanosecond), nil
+	case date.Day == 0:
+		return first, first.AddDate(0, 1, 0).Add(-time.Nanosecond), nil
+	case dt.Time == nil:
+		return first, first.AddDate(0, 0, 1).Add(-time.Nanosecond), nil
+	default:
+		first = timeForLocation(loc, date, dt.Time)
+		return first, first.Add(max(dt.Time.precision, time.Nanosecond) - time.Nanosecond), nil
+	}
 }
 
 func validateDateMode(mode string) error {

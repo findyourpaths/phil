@@ -12,7 +12,7 @@ import (
 // date-range expression from one text block, in document order, instead of
 // selecting a single whole-string parse the way Parse does.
 //
-// Parse picks one GLR parse root for the entire input. That works for a
+// Parse selects a reading for the entire input. That works for a
 // single date expression, but a block that interleaves several labeled date
 // expressions with prose ("Session 1: Aug 5-8, 2026 / Bridge day: Aug 29,
 // 2026 / Session 2: ...") has no single grammar path spanning the whole
@@ -21,10 +21,10 @@ import (
 // with Year, Month, or Day left at zero — e.g. "2026-00-00"). ParseBlock
 // avoids that failure mode by scanning the block for date-triggering
 // anchors (a month name, a plausible year, or "today"/"tomorrow"/
-// "yesterday"), and for each anchor, calling the existing single-expression
-// Parse on a window of the block starting at that anchor, growing the
-// window rightward one whitespace-delimited word at a time until Parse
-// returns a result with no incomplete date fields (see parseBlockWindow for
+// "yesterday"), and for each anchor, checking the first grammar interpretation
+// of a window starting at that anchor, growing the window rightward one
+// whitespace-delimited word at a time until that reading passes validation
+// and has no incomplete date fields (see parseBlockWindow for
 // why growing, rather than starting wide and trimming, is what keeps
 // trailing labels and noise from leaking into the result). One bounded
 // exception preserves the existing six-word named-month conjunction under
@@ -34,7 +34,7 @@ import (
 // existing grammar and its noise tolerance (labels, parentheticals,
 // bilingual prose) rather than adding new grammar productions.
 //
-// opts is applied to every windowed Parse call, so MinDateTime/DateMode/
+// opts is applied to every window, so MinDateTime/DateMode/
 // DefaultLocation/DefaultYear behave the same as for Parse — except that a
 // block's own standalone year label ("2027:") overrides opts.DefaultYear for
 // the windows after it, and a month regression between accepted items
@@ -181,7 +181,7 @@ func (c *blockYearContext) observe(window []blockWord, opts ParseOptions, rs *Da
 	if m := blockStartMonth(rs); c.prevMonth != 0 && m != 0 && m < c.prevMonth {
 		next := opts
 		next.DefaultYear = c.year + 1
-		if rs2, err := Parse(joinParseText(window), next); err == nil &&
+		if rs2, err := parseBlockExpression(joinParseText(window), next); err == nil &&
 			allItemsComplete(rs2) && blockStartYear(rs2) == c.year+1 {
 			rs, c.year = rs2, c.year+1
 		}
@@ -305,7 +305,7 @@ func parseBlockWindow(words []blockWord, start, upper int, opts ParseOptions) (*
 	var lastGood *DateTimeRanges
 	lastGoodK := 0
 	for k := start + 1; k <= upper; k++ {
-		rs, err := Parse(joinParseText(words[start:k]), opts)
+		rs, err := parseBlockExpression(joinParseText(words[start:k]), opts)
 		if err != nil || !allItemsComplete(rs) {
 			if lastGood != nil {
 				break // the previous length was already complete; stop growing.
@@ -348,7 +348,7 @@ func parseBlockDatedClockRange(words []blockWord, opts ParseOptions) *DateTimeRa
 			return nil // a trailing prose word is not zone evidence
 		}
 	}
-	rs, err := Parse(joinParseText(words), opts)
+	rs, err := parseBlockExpression(joinParseText(words), opts)
 	if err != nil || !allItemsComplete(rs) || len(rs.Items) != 1 {
 		return nil
 	}
@@ -376,7 +376,7 @@ func parseBlockSharedYearDays(words []blockWord, start int, opts ParseOptions) (
 			return nil, 0
 		}
 	}
-	rs, err := Parse(joinParseText(words[start:end]), opts)
+	rs, err := parseBlockExpression(joinParseText(words[start:end]), opts)
 	if err != nil || !allItemsComplete(rs) || len(rs.Items) != 2 {
 		return nil, 0
 	}
