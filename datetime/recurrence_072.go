@@ -6,14 +6,30 @@ import (
 	"time"
 )
 
-// newRangeWithDatesAndTimes propagates the range's explicit year before
-// combining separately labelled dates and times into resolved endpoints.
-func newRangeWithDatesAndTimes(startDate, endDate *Date, startTime, endTime *Time, zone *TimeZone) *DateTimeRange {
-	bounds := NewRangeWithStartEndDates(startDate, endDate)
+// newRangeOfDays propagates the range's explicit year before combining its days
+// with the hours printed after them. With one clock the last day has none.
+func newRangeOfDays(startDate, endDate *Date, hours *DateTimeRange) *DateTimeRange {
+	days := NewRangeWithStartEndDates(startDate, endDate)
+	if hours == nil {
+		return days
+	}
+	var endTime *Time
+	if hours.End != nil {
+		endTime = hours.End.Time
+	}
 	return NewRange(
-		NewDateTime(bounds.Start.Date, startTime, zone),
-		NewDateTime(bounds.End.Date, endTime, zone),
+		NewDateTime(days.Start.Date, hours.Start.Time, hours.Start.TimeZone),
+		NewDateTime(days.End.Date, endTime, hours.Start.TimeZone),
 	)
+}
+
+// newRangesOfDays gives two daily sessions the same days. A zone printed only
+// after the second session is that of both.
+func newRangesOfDays(startDate, endDate *Date, first, second *DateTimeRange) *DateTimeRanges {
+	if first.Start.TimeZone == nil {
+		first.Start.TimeZone = second.Start.TimeZone
+	}
+	return NewRanges(newRangeOfDays(startDate, endDate, first), newRangeOfDays(startDate, endDate, second))
 }
 
 // newBoundedWeeklyRanges composes a grammar-recognized plural weekday series.

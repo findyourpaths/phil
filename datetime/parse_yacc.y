@@ -71,6 +71,8 @@ package datetime
 %type <DateTimeRanges> ExplicitYearDateRanges
 
 %type <DateTimeRange> DateTimeRange
+%type <DateTimeRange> DayHours
+%type <DateTimeRange> DayHoursOpt
 %type <DateTimeRange> ExplicitYearDateRange
 
 %type <DateTime> DateTime
@@ -231,6 +233,9 @@ DateTimeRanges:
   // A bounded weekday series advertises date bounds and session hours, then
   // the plural weekday cadence (the saved Roxannemanning Thursday class).
 | Date RangeSepPlus Date Time RangeSepPlus Time TimeZoneOpt WeekdayName {$$ = newBoundedWeeklyRanges($1, $3, $4, $6, $7, $8)}
+  // "August 20-23, 2026 9:00-11:30am & 1:30-4:00pm PT": two sessions on each
+  // day, which share the zone (the saved Roxannemanning retreat).
+| Date RangeSepPlus Day Year DayHours AND DayHours {$$ = newRangesOfDays($1, NewRawDateFromMDY(nil, $3, $4), $5, $7)}
 ;
 
 
@@ -326,33 +331,48 @@ DateTimeRange:
 | DateTime RangeSepPlus Time TimeZone {$$ = NewRange(NewDateTime($1.Date, $1.Time, $4), NewDateTime($1.Date, $3, $4))}
 | Time RangeSepPlus DateTime {$$ = NewRange(NewDateTime($3.Date, $1, $3.TimeZone), $3)}
 
-  // "February 3 - March 10, 2027"
-  // Keep pure date endpoints raw until NewRange propagates an authored endpoint
+  // A range of days, and the hours of each day where they follow it.
+  // Keep the date endpoints raw until NewRange propagates an authored endpoint
   // year; DateTime would apply contextual defaults before range composition.
+  // "February 3 - March 10, 2027"
 | Date RangeSepPlus Date {$$ = NewRangeWithStartEndDates($1, $3)}
-
-  // Separate Dates/Time labels can contribute one date range and one clock
-  // range. Propagate authored years before DateTime applies context defaults.
-| Date RangeSepPlus Date Time RangeSepPlus Time TimeZoneOpt {$$ = newRangeWithDatesAndTimes($1, $3, $4, $6, $7)}
+| Date RangeSepPlus Date Time RangeSepPlus Time TimeZoneOpt {$$ = newRangeOfDays($1, $3, NewRange(NewDateTime(nil, $4, $7), NewDateTime(nil, $6, $7)))}
+  // "Feb 3-4"
+| Date RangeSepPlus Day DayHoursOpt {$$ = newRangeOfDays($1, NewRawDateFromDMY($3, nil, nil), $4)}
+  // "3-4 Feb 2023"
+| Day RangeSepPlus Date DayHoursOpt {$$ = newRangeOfDays(NewRawDateFromDMY($1, nil, nil), $3, $4)}
+  // "July 9-30, 2026 10:30am - 12:30pm Pacific Time"
+| Date RangeSepPlus Day Year DayHoursOpt {$$ = newRangeOfDays($1, NewRawDateFromMDY(nil, $3, $4), $5)}
 
   // "Feb 3, 2023 - Feb 4, 2023"
 | DateTime RangeSepPlus DateTime {$$ = NewRange($1, $3)}
   // "February 3rd - February 4th, 2023 ET"
 | DateTime RangeSepPlus DateTime TimeZone {$$ = NewRange(NewDateTime($1.Date, $1.Time, $4), NewDateTime($3.Date, $3.Time, $4))}
 
-  // "Thu Feb 3 - Sat Mar 4, 2023"
-| Date RangeSepPlus Day {$$ = NewRangeWithStartEndDates($1, NewRawDateFromDMY($3, nil, nil))}
-
-  // "Thu Feb 3 - Sat Mar 4, 2023"
-| Day RangeSepPlus Date {$$ = NewRangeWithStartEndDates(NewRawDateFromDMY($1, nil, nil), $3)}
-
-  // "Feb 3-4, 2023"
-| Date RangeSepPlus Day Year {$$ = NewRangeWithStartEndDates($1, NewRawDateFromMDY(nil, $3, $4))}
-
   // "Feb 3 2023 9:00 AM 09:00"
   // "Feb 3 2023 3:00 PM 15:00"
   // "February 3rd, 9-12pm ET"
 | Date Time TimeZoneOpt RangeSepOpt Time TimeZoneOpt {$$ = NewRange(NewDateTime($1, $2, $3), NewDateTime($1, $5, $6))}
+;
+
+
+// The hours of each day after a range that names its month once, as a range
+// without dates.
+DayHoursOpt:
+  {$$ = nil}
+| DayHours
+;
+DayHours:
+  // "10:30am - 12:30pm Pacific Time"
+  Time RangeSepPlus Time TimeZoneOpt {$$ = NewRange(NewDateTime(nil, $1, $4), NewDateTime(nil, $3, $4))}
+  // One clock starts the day: "Start at 08am EDT", "10:30am". The number alone
+  // in "July 26-28, 2026 (3 days)" is no clock, so there is no rule for it.
+| TimePrefixPlus Time TimeZoneOpt {$$ = NewRangeWithStart(NewDateTime(nil, $2, $3))}
+| INT Am TimeZoneOpt {$$ = NewRangeWithStart(NewDateTime(nil, NewAMTime($1, nil, nil, nil), $3))}
+| INT Pm TimeZoneOpt {$$ = NewRangeWithStart(NewDateTime(nil, NewPMTime($1, nil, nil, nil), $3))}
+| INT TimeSep INT TimeZoneOpt {$$ = NewRangeWithStart(NewDateTime(nil, NewTime($1, $3, nil, nil), $4))}
+| INT TimeSep INT Am TimeZoneOpt {$$ = NewRangeWithStart(NewDateTime(nil, NewAMTime($1, $3, nil, nil), $5))}
+| INT TimeSep INT Pm TimeZoneOpt {$$ = NewRangeWithStart(NewDateTime(nil, NewPMTime($1, $3, nil, nil), $5))}
 ;
 
 

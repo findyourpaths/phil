@@ -86,15 +86,15 @@ root
 ```
 
 Key design decisions:
-- **`RFC3339Date` is a `Date` alternative** (line 455): ISO dates like `2023-02-03` reduce to `Date`, so ALL existing `Date Time` rules work automatically (`Date Time TimeZoneOpt`, `Date INT Am`, etc.)
-- **`RFC3339DateTime` is a `DateTime` alternative** (line 363): for strict RFC3339 (`2023-02-03T12:00:00Z`)
-- **Time-only rules live at `DateTimeRange` level** (lines 273-285), not `DateTime`, to avoid GLR ambiguity
-- **Explicit `Date INT Am/Pm` inlines** (lines 353-356): yacc reduces INT to Day after Date, blocking `Time: INT Am`. Inline rules bypass this.
+- **`RFC3339Date` is a `Date` alternative**: ISO dates like `2023-02-03` reduce to `Date`, so ALL existing `Date Time` rules work automatically (`Date Time TimeZoneOpt`, `Date INT Am`, etc.)
+- **`RFC3339DateTime` is a `DateTime` alternative**: for strict RFC3339 (`2023-02-03T12:00:00Z`)
+- **Time-only rules live at `DateTimeRange` level**, not `DateTime`, to avoid GLR ambiguity
+- **Explicit `Date INT Am/Pm` inlines**: yacc reduces INT to Day after Date, blocking `Time: INT Am`. Inline rules bypass this.
 - **`DateSep` excludes `SUB`** but `DateTimeSep` includes it: prevents `2023-02` from being parsed as `Year DateSep Day` (ambiguous with range separator)
 
 ## Conventions
 
-- **Regenerate after grammar changes**: `cd phil/datetime && go generate -v ./...` — runs goyacc then glr-generate
+- **Regenerate after grammar changes**: `cd phil/datetime && go generate -v ./...` — runs goyacc then glr-generate. Use `goyacc` of `golang.org/x/tools` v0.53.0: an older one rewrites the parse tables without a grammar change
 - **Conflicts are expected**: the GLR parser handles shift/reduce and reduce/reduce conflicts by exploring all paths; conflict counts in `go generate` output are informational
 - **"never reduced" warnings** for `*PrefixPlus` rules are expected (the Plus variant handles repetition)
 - **Test naming**: tests are numbered `TestParse/NNN__input_text`; run specific tests with `go test -v -run 'TestParse/192'`
@@ -108,6 +108,7 @@ Key design decisions:
 - **Date-labelled clock rows remain complete**: for `Month Day: clock-clock [zone]`, preserve the bounded explicit clock-range expression before accepting its shorter date-only prefix. Reuse the existing clock-range recognizer and grammar; empty labels, missing end clocks and trailing prose do not extend the window. The ordinary block-year label supplies an advertised shared year without relying on the capture year.
 - **Bounded weekly prose separates duration from series bounds**: an explicit plural weekday after date bounds and clock hours supplies recurrence; the first occurrence uses the start date and clock duration, while `Recurrence.Until` keeps the inclusive stop. Treat `Time` and `Times` labels alike; do not infer a weekly series from a singular weekday.
 - **Explicit hour duration follows a complete dated clock**: the grammar accepts `for one hour` and positive integer hour counts. Compute the end as elapsed time in the stated zone, retaining civil output when no zone was advertised; do not invent a clock for a date-only input.
+- **Hours follow a range of days that names its month once**: `July 9 – 30, 2026` takes `10:30am - 12:30pm` as `July 9 – July 30, 2026` does. They are the hours of each day, so `1:30–4:00pm` starts in the afternoon; the first day gets the start and the last day the end. After the short form one clock starts the first day, as in `September 14-19, 2026 Start at 08am EDT`, and the bare number in `July 26–28, 2026 (3 days)` is no clock. Two daily sessions, as in `9:00–11:30am & 1:30–4:00pm PT`, give two ranges over the same days and share the zone.
 
 ## Debugging a Parse Failure
 
@@ -127,6 +128,5 @@ Common root causes:
 ## Design Docs
 
 - [design_migration-072.md](design_migration-072.md) — authored years, labelled date/time composition and bounded weekly parsing contracts.
-- [ISSUES.md](ISSUES.md) — known parser issues
 - [../glr/](../glr/) — GLR parser implementation (`glr_parse.go`)
 - [../AGENTS.md](../AGENTS.md) — Phil project context
