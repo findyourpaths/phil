@@ -63,10 +63,10 @@ var weekdayPluralPrefixRE = regexp.MustCompile(`(?i)^\s*(?:mondays|tuesdays|wedn
 // input. In "every Wednesday from 9 - 12 pm beginning February 1st", the "every Wednesday"
 // is recurrence metadata. Stripping it leaves the time range + date which parses normally.
 // Captures the weekday name in group 1 for recurrence extraction.
-var everyWeekdayRE = regexp.MustCompile(`(?i)\bevery\s+(?:other\s+)?((?:mon|tue|wed|thu|fri|sat|sun)\w*)\b`)
+var everyWeekdayRE = regexp.MustCompile(`(?i)\bevery\s+(?:other\s+)?(mon(?:days?)?|(?:tue|wed|thu|fri|sat|sun)\w*)\b`)
 
 // everyOtherWeekdayRE matches the interval-bearing subset of everyWeekdayRE.
-var everyOtherWeekdayRE = regexp.MustCompile(`(?i)\bevery\s+other\s+((?:mon|tue|wed|thu|fri|sat|sun)\w*)\b`)
+var everyOtherWeekdayRE = regexp.MustCompile(`(?i)\bevery\s+other\s+(mon(?:days?)?|(?:tue|wed|thu|fri|sat|sun)\w*)\b`)
 
 // weekdayEvenWeeksRE matches prose like "Sundays on even weeks" where the
 // weekday is recurrence metadata and "even weeks" means a 2-week interval.
@@ -75,19 +75,12 @@ var weekdayEvenWeeksRE = regexp.MustCompile(`(?i)\b((?:mon|tue|wed|thu|fri|sat|s
 // biweeklyWeekdayRE matches prose like "Bi-weekly meetings, Wednesdays ...".
 var biweeklyWeekdayRE = regexp.MustCompile(`(?i)\bbi[-\s]?weekly\b[^,;]*[,;]?\s*((?:mon|tue|wed|thu|fri|sat|sun)\w*)\b`)
 
-// ordinalWeekdayMonthlyRE matches prose like "1st Wednesday of the month".
-var ordinalWeekdayMonthlyRE = regexp.MustCompile(`(?i)\b(1st|first|2nd|second|3rd|third|4th|fourth|last)\s+((?:mon|tue|wed|thu|fri|sat|sun)\w*)\s+of\s+the\s+month\b`)
-
 // weekdayEvenWeeksTimePrefixRE strips the prose wrapper from strings like
 // "Sundays on even weeks and setting the time of 19-21h".
 var weekdayEvenWeeksTimePrefixRE = regexp.MustCompile(`(?i)^\s*(?:mon|tue|wed|thu|fri|sat|sun)\w*\s+on\s+even\s+weeks\s+(?:and\s+)?(?:setting\s+the\s+)?time\s+of\s+`)
 
 // biweeklyMeetingsPrefixRE strips the leading prose from "Bi-weekly meetings, Wednesdays ...".
 var biweeklyMeetingsPrefixRE = regexp.MustCompile(`(?i)^\s*bi[-\s]?weekly(?:\s+meetings?)?\s*,?\s*`)
-
-// ordinalWeekdayMonthlyPrefixRE strips the leading recurrence phrase from
-// "1st Wednesday of the month from 5:30pm - 7:00pm PST".
-var ordinalWeekdayMonthlyPrefixRE = regexp.MustCompile(`(?i)^\s*(?:1st|first|2nd|second|3rd|third|4th|fourth|last)\s+(?:mon|tue|wed|thu|fri|sat|sun)\w*\s+of\s+the\s+month\s+(?:from|at)?\s*`)
 
 // weekOfPrefixRE strips "week of" wrappers from range endpoints. The phrase is
 // event copy, not part of the civil date; removing the optional weekday also
@@ -342,17 +335,6 @@ func meridiemHour(hour int) string {
 }
 
 func captureRecurrence(input string) *Recurrence {
-	if sub := ordinalWeekdayMonthlyRE.FindStringSubmatch(input); sub != nil {
-		wd, ok := recurrenceWeekday(sub[2])
-		nth, nthOK := recurrenceOrdinal(sub[1])
-		if ok && nthOK {
-			return &Recurrence{
-				Frequency:  FrequencyMonthly,
-				Weekdays:   []time.Weekday{wd},
-				NthWeekday: []int{nth},
-			}
-		}
-	}
 	if sub := weekdayEvenWeeksRE.FindStringSubmatch(input); sub != nil {
 		if wd, ok := recurrenceWeekday(sub[1]); ok {
 			return &Recurrence{Frequency: FrequencyWeekly, Interval: 2, Weekdays: []time.Weekday{wd}}
@@ -386,23 +368,6 @@ func captureRecurrence(input string) *Recurrence {
 func recurrenceWeekday(name string) (time.Weekday, bool) {
 	wd, ok := weekdaysByNames[strings.ToLower(strings.Trim(name, " \t\n\r,.;:"))]
 	return wd, ok
-}
-
-func recurrenceOrdinal(name string) (int, bool) {
-	switch strings.ToLower(name) {
-	case "1st", "first":
-		return 1, true
-	case "2nd", "second":
-		return 2, true
-	case "3rd", "third":
-		return 3, true
-	case "4th", "fourth":
-		return 4, true
-	case "last":
-		return -1, true
-	default:
-		return 0, false
-	}
 }
 
 func parseSimpleRecurringTimeRange(input string) *DateTimeRanges {
@@ -465,7 +430,6 @@ var stripPatterns = []struct {
 	{weekdayCountRE, "$1"},
 	{weekdayEvenWeeksTimePrefixRE, ""},
 	{biweeklyMeetingsPrefixRE, ""},
-	{ordinalWeekdayMonthlyPrefixRE, ""},
 	{weekdayPluralPrefixRE, ""},
 	{everyWeekdayRE, ""},
 	{weekOfPrefixRE, ""},
@@ -497,6 +461,8 @@ func preprocess(input string) preprocessResult {
 	for _, re := range noisePatterns {
 		input = re.ReplaceAllString(input, "")
 	}
+
+	input = numberWeekdayCounts(input)
 
 	// Capture recurrence metadata before stripping recurrence prose.
 	recurrence := captureRecurrence(input)
@@ -692,6 +658,8 @@ func (l *datetimeLexer) Lex(lval *yySymType) int {
 			// 	return NEXT
 			case "noon":
 				return TIME_NAME
+			case "month":
+				return MONTH_WORD
 			case "of":
 				return OF
 			case "on":

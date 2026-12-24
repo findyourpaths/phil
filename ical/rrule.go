@@ -39,12 +39,13 @@ func FormatRRule(rec *datetime.Recurrence) string {
 	}
 	if len(rec.Weekdays) > 0 {
 		var days []string
-		for i, wd := range rec.Weekdays {
-			day := weekdayICalStrings[wd]
-			if i < len(rec.NthWeekday) && rec.NthWeekday[i] != 0 {
-				day = strconv.Itoa(rec.NthWeekday[i]) + day
+		for _, wd := range rec.Weekdays {
+			if len(rec.NthWeekday) == 0 {
+				days = append(days, weekdayICalStrings[wd])
 			}
-			days = append(days, day)
+			for _, nth := range rec.NthWeekday {
+				days = append(days, strconv.Itoa(nth)+weekdayICalStrings[wd])
+			}
 		}
 		s += ";BYDAY=" + strings.Join(days, ",")
 	}

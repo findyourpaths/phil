@@ -32,6 +32,25 @@ func TestFormatRRule(t *testing.T) {
 			},
 			want: "FREQ=MONTHLY;BYDAY=1WE",
 		},
+		{
+			name: "monthly_two_counts",
+			rec: &datetime.Recurrence{
+				Frequency:  datetime.FrequencyMonthly,
+				Weekdays:   []time.Weekday{time.Tuesday},
+				NthWeekday: []int{2, 4},
+			},
+			want: "FREQ=MONTHLY;BYDAY=2TU,4TU",
+		},
+		{
+			name: "monthly_last_until",
+			rec: &datetime.Recurrence{
+				Frequency:  datetime.FrequencyMonthly,
+				Weekdays:   []time.Weekday{time.Saturday},
+				NthWeekday: []int{-1},
+				Until:      &datetime.Date{Year: 2027, Month: time.December, Day: 16},
+			},
+			want: "FREQ=MONTHLY;BYDAY=-1SA;UNTIL=20271216",
+		},
 	}
 
 	for _, tc := range tests {

@@ -27,6 +27,7 @@ package datetime
 %token IN
 %token LPAREN
 %token NEXT
+%token MONTH_WORD
 %token OF
 %token ON
 %token ORD_IND
@@ -96,6 +97,10 @@ package datetime
 %type <string> WeekdayShortName
 %type <string> Year
 
+%type <Recurrence> CountedWeekday
+
+%type <string> WeekdayCount
+%type <strings> WeekdayCounts
 %type <strings> DayPlus
 %type <strings> DayPlus1
 
@@ -110,6 +115,7 @@ package datetime
     Date *Date
     Time *Time
     TimeZone  *TimeZone
+    Recurrence *Recurrence
     string string
     strings []string
     }
@@ -230,12 +236,34 @@ DateTimeRanges:
 | DateTime COMMA INT Am {$$ = NewRanges(NewRangeWithStart($1), NewRangeWithStart(NewDateTime($1.Date, NewAMTime($3, nil, nil, nil), $1.TimeZone)))}
 | DateTime COMMA INT Pm {$$ = NewRanges(NewRangeWithStart($1), NewRangeWithStart(NewDateTime($1.Date, NewPMTime($3, nil, nil, nil), $1.TimeZone)))}
 | ExplicitYearDateRanges {$$ = $1}
+  // "4th Thursday of each month, January 28-December 16, 2027", "4th Thursday, January 28, 2027"
+| CountedWeekday DateTimeSepOpt DateTimeRange {$$ = newCountedWeekdayRanges($1, $3)}
+  // "2nd and 4th Tuesdays at noon Eastern Time"
+| CountedWeekday DateTimeSepOpt DayHours {$$ = newCountedWeekdayRanges($1, $3)}
   // A bounded weekday series advertises date bounds and session hours, then
   // the plural weekday cadence (the saved Roxannemanning Thursday class).
 | Date RangeSepPlus Date Time RangeSepPlus Time TimeZoneOpt WeekdayName {$$ = newBoundedWeeklyRanges($1, $3, $4, $6, $7, $8)}
   // "August 20-23, 2026 9:00-11:30am & 1:30-4:00pm PT": two sessions on each
   // day, which share the zone (the saved Roxannemanning retreat).
 | Date RangeSepPlus Day Year DayHours AND DayHours {$$ = newRangesOfDays($1, NewRawDateFromMDY(nil, $3, $4), $5, $7)}
+;
+
+
+// A weekday counted within the month. Its number is neither a day nor an hour.
+// The repetition is stated by "of each month" or by the plural.
+CountedWeekday:
+  WeekdayCounts WeekdayName {$$ = newCountedWeekday($1, $2, false)}
+| WeekdayCounts WeekdayName OF MONTH_WORD {$$ = newCountedWeekday($1, $2, true)}
+| WeekdayCounts WeekdayName OF THE MONTH_WORD {$$ = newCountedWeekday($1, $2, true)}
+| DatePrefixPlus CountedWeekday {$$ = $2}
+;
+WeekdayCounts:
+  WeekdayCount {$$ = []string{$1}}
+| WeekdayCounts AND WeekdayCount {$$ = append($1, $3)}
+;
+WeekdayCount:
+  INT ORD_IND
+| INT TH
 ;
 
 
@@ -539,6 +567,10 @@ Date:
 
   // "3 Feb 2023"
 | WeekdayOpt Day Month Year {$$ = NewRawDateFromWDMY($1, $2, $3, $4)}
+
+  // "15th Thursday January 2026": the day of the month, not a counted weekday
+| Day WeekdayName Month Year {$$ = NewRawDateFromWDMY($2, $1, $3, $4)}
+| Day WeekdayName Month {$$ = NewRawDateFromWDMY($2, $1, $3, nil)}
 
   // "Feb-3-2023", "Feb/3/2023" — month-day-year, month name, separator-delimited (incl. hyphen).
 | WeekdayOpt Month MonthDateSep Day MonthDateSep Year {$$ = NewRawDateFromWMDY($1, $2, $4, $6)}

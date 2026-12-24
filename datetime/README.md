@@ -32,6 +32,7 @@ datetimeLexer (parse_lex.go)
   - HTML unescape, strip markdown bold
   - Boundary splitting: "12pm" → "12 pm", "2023-02-03" → "2023 - 02 - 03"
   - Weekday plural prefix stripping → Recurrence
+  - Counts in words before a weekday in figures: "second and fourth Wednesday" → "2nd and 4th Wednesday"
   - IANA timezone extraction
   - Token classification: YEAR, INT, MONTH_NAME, AM/PM, AT, SUB, etc.
     │
@@ -109,6 +110,7 @@ Key design decisions:
 - **Bounded weekly prose separates duration from series bounds**: an explicit plural weekday after date bounds and clock hours supplies recurrence; the first occurrence uses the start date and clock duration, while `Recurrence.Until` keeps the inclusive stop. Treat `Time` and `Times` labels alike; do not infer a weekly series from a singular weekday.
 - **Explicit hour duration follows a complete dated clock**: the grammar accepts `for one hour` and positive integer hour counts. Compute the end as elapsed time in the stated zone, retaining civil output when no zone was advertised; do not invent a clock for a date-only input.
 - **Hours follow a range of days that names its month once**: `July 9 – 30, 2026` takes `10:30am - 12:30pm` as `July 9 – July 30, 2026` does. They are the hours of each day, so `1:30–4:00pm` starts in the afternoon; the first day gets the start and the last day the end. After the short form one clock starts the first day, as in `September 14-19, 2026 Start at 08am EDT`, and the bare number in `July 26–28, 2026 (3 days)` is no clock. Two daily sessions, as in `9:00–11:30am & 1:30–4:00pm PT`, give two ranges over the same days and share the zone.
+- **A counted weekday belongs to its month**: in `4th Thursday of each month, January 28-December 16, 2027` the number is neither a day nor an hour. The grammar reads it as `CountedWeekday`, and the date, the days or the hours after it stay whole. `of each month`, `of every month`, `of the month` and a plural weekday state a monthly repetition with `NthWeekday`, where -1 is the last. A range of days bounds the series: the first day is the first occurrence and the last day is `Recurrence.Until`. `4th Thursday, January 28, 2027` states no repetition and gives that day alone. A day of the month keeps its place beside a weekday, as in `February 4th Saturday` and `15th Thursday January 2026`.
 
 ## Debugging a Parse Failure
 
