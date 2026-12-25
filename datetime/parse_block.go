@@ -26,9 +26,9 @@ import (
 // whitespace-delimited word at a time until that reading passes validation
 // and has no incomplete date fields (see parseBlockWindow for
 // why growing, rather than starting wide and trimming, is what keeps
-// trailing labels and noise from leaking into the result). One bounded
-// exception preserves the existing six-word named-month conjunction under
-// its trailing year before splitting at the second month; another preserves
+// trailing labels and noise from leaking into the result). A window goes on
+// across what joins two dates, or a date and its year, also into the next
+// month; see joined. One bounded exception preserves
 // an immediately advertised date-labelled clock range before its date-only
 // prefix can be accepted. These reuse the
 // existing grammar and its noise tolerance (labels, parentheticals,
@@ -66,7 +66,7 @@ func ParseBlock(in string, opts ParseOptions) (*BlockExtraction, error) {
 		// expression, so the next occurrence always marks a new one.
 		upper := len(words)
 		for _, aj := range anchors {
-			if aj > ai && isMonthOrRelativeDayWord(words[aj].parseText) {
+			if aj > ai && isMonthOrRelativeDayWord(words[aj].parseText) && !joined(words, aj) {
 				upper = aj
 				break
 			}
@@ -260,21 +260,16 @@ const maxBlockWindowWords = 30
 
 // parseBlockWindow grows a window from words[start:start+1] up to
 // words[start:upper] one word at a time, calling Parse on the joined
-// parseText of each candidate. First it tries the bounded shared-year day
-// conjunction as one existing grammar expression, even across the ordinary
-// next-month boundary. Otherwise it stops at the first length whose result is
+// parseText of each candidate, and stops at the first length whose result is
 // fully complete (see allItemsComplete). A bounded date-labelled clock range
 // is first presented intact so its real hours cannot be lost to a shorter
-// date-only prefix. Otherwise, when the word
-// immediately after a complete result is itself a bare year (isYearWord),
-// it tries absorbing that word too before stopping: a date phrase that
-// became "complete" using a defaulted year (from opts.DefaultYear /
-// opts.MinDateTime) must still prefer an explicit trailing year over the
-// default when the input actually has one, e.g. "August 5-8" alone could
-// already be complete under a default year, but the "2026" right after it
-// is the real, explicit year and must win. Absorption stops as soon as the
-// next word isn't a bare year, the window is exhausted, or absorbing it
-// stops the result from being complete.
+// date-only prefix. When the next word is itself a bare year (isYearWord), or
+// what stands before it joins it to the expression (joined), the window goes
+// on: a phrase that became "complete" under a defaulted year (from
+// opts.DefaultYear / opts.MinDateTime) must still prefer the year printed
+// after it, as in "August 5-8, 2026", "13-15 and 19-20, 2026" or "Agosto 29
+// de 2026", and must not lose the end of its range, as in "December 7 - 12".
+// It ends when what follows no longer joins, or the window is exhausted.
 //
 // Growing (rather than shrinking from the widest window and trimming
 // trailing words off) matters beyond that: a wide window that happens to
@@ -296,32 +291,36 @@ func parseBlockWindow(words []blockWord, start, upper int, opts ParseOptions) (*
 	if rs := parseBlockDatedClockRange(words[start:upper], opts); rs != nil {
 		return rs, upper, nil
 	}
-	// A conjunction can join two named-month days under one trailing year.
-	// Keep that existing grammar expression intact before the ordinary
-	// next-month boundary or a default-complete first day can split it.
-	if rs, end := parseBlockSharedYearDays(words, start, opts); rs != nil {
-		return rs, end, nil
-	}
 	var lastGood *DateTimeRanges
 	lastGoodK := 0
 	for k := start + 1; k <= upper; k++ {
 		rs, err := parseBlockExpression(joinParseText(words[start:k]), opts)
-		if err != nil || !allItemsComplete(rs) {
-			if lastGood != nil {
-				break // the previous length was already complete; stop growing.
+		if err == nil && allItemsComplete(rs) {
+			lastGood, lastGoodK = rs, k
+			if k == upper || !isYearWord(words[k].parseText) && !joined(words, k) {
+				break // the expression ends here.
 			}
-			continue
+		} else if lastGood != nil && !joined(words, k-1) {
+			break // what follows is no part of the expression.
 		}
-		lastGood, lastGoodK = rs, k
-		if k >= upper || !isYearWord(words[k].parseText) {
-			break // nothing more worth absorbing.
-		}
-		// Next word is a bare year: try absorbing it before settling.
-	}
-	if lastGood == nil {
-		return nil, 0, nil
 	}
 	return lastGood, lastGoodK, nil
+}
+
+// joined reports that an expression goes on from the word before k to word k,
+// because what stands between them joins two dates, or a date and its year:
+// "September 28 – October 3", "7- 12", "20 and April", "29 de 2026".
+func joined(words []blockWord, k int) bool {
+	before, after := wordTokens(words[k-1].parseText), wordTokens(words[k].parseText)
+	return len(before) > 0 && joinsDates(before[len(before)-1]) || len(after) > 0 && joinsDates(after[0])
+}
+
+func joinsDates(token int) bool {
+	switch token {
+	case AND, DEC, OF, SUB, THROUGH, TILL, TO, UNTIL:
+		return true
+	}
+	return false
 }
 
 // parseBlockDatedClockRange preserves "Month Day: clock-clock [zone]" as one
@@ -357,30 +356,6 @@ func parseBlockDatedClockRange(words []blockWord, opts ParseOptions) *DateTimeRa
 		return nil
 	}
 	return rs
-}
-
-// parseBlockSharedYearDays admits only the existing six-word grammar shape
-// "March 20 and April 23, 2027". It neither carries a year across unrelated
-// entries nor extends a window into labels, clocks or arbitrary prose.
-func parseBlockSharedYearDays(words []blockWord, start int, opts ParseOptions) (*DateTimeRanges, int) {
-	end := start + 6
-	if end > len(words) || !strings.EqualFold(words[start+2].parseText, "and") || !isYearWord(words[end-1].parseText) {
-		return nil, 0
-	}
-	for _, offset := range []int{0, 3} {
-		if _, ok := monthsByNames[strings.ToLower(trimWordPunct(words[start+offset].parseText))]; !ok {
-			return nil, 0
-		}
-		day, err := strconv.Atoi(trimWordPunct(words[start+offset+1].parseText))
-		if err != nil || day < 1 || day > 31 {
-			return nil, 0
-		}
-	}
-	rs, err := parseBlockExpression(joinParseText(words[start:end]), opts)
-	if err != nil || !allItemsComplete(rs) || len(rs.Items) != 2 {
-		return nil, 0
-	}
-	return rs, end
 }
 
 // joinParseText joins the words' parse-view text with single spaces — the
@@ -561,8 +536,6 @@ func isAnchorWord(w string) bool {
 // relative-day word ("today"/"tomorrow"/"yesterday"). Unlike isYearWord,
 // this excludes bare years: the next month ordinarily starts a new block
 // expression, whereas a year usually completes the expression in progress.
-// parseBlockSharedYearDays preserves the bounded conjoined two-month shape
-// as the explicit exception to that ordinary block-window boundary.
 func isMonthOrRelativeDayWord(w string) bool {
 	trimmed := strings.ToLower(trimWordPunct(w))
 	if trimmed == "" {

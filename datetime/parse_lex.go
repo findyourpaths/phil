@@ -97,17 +97,6 @@ var weekOfPrefixRE = regexp.MustCompile(`(?i)\bweek\s+of\s+(?:(?:monday|tuesday|
 // minDT date resolution).
 var weekdaySingularTimeRangeRE = regexp.MustCompile(`(?i)^(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|wed|thu|fri|sat|sun)(?:\s*/\s*(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|wed|thu|fri|sat|sun))*\s+(\d+\s*(?:am|pm|:\d).*(?:\bto\b|\btill\b|\bthrough\b|\buntil\b|-|–).*\d.*)$`)
 
-// dayRangeBeforeMonthRE matches a small day range like "1-3" immediately before a month
-// name (with optional separator). Expands "1-3 Feb" → "1, 2, 3 Feb" so the existing
-// DayPlus1 grammar rules handle the list. The month lookahead ensures we don't expand
-// time ranges or cross-month date ranges like "Feb 3 - Mar 2".
-var dayRangeBeforeMonthRE = regexp.MustCompile(`(?i)\b(\d{1,2})\s*-\s*(\d{1,2})\s*([&,]?\s*(?:` +
-	`jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*)`)
-
-// dayRangeBeforeSepRE matches "1-3 &" or "1-3 and" — day range before another day list
-// segment. Expands "1-3 & 5" → "1, 2, 3 & 5".
-var dayRangeBeforeSepRE = regexp.MustCompile(`(?i)\b(\d{1,2})\s*-\s*(\d{1,2})\s*(&|\band\b)`)
-
 // circaRE matches "ca." (German abbreviation for "circa") followed by a digit.
 // Without stripping, "ca.12" becomes ".12" (FLOAT token) after boundary splitting,
 // which prevents the "12" from being parsed as INT for time.
@@ -173,6 +162,9 @@ var brokenTimeColonRE = regexp.MustCompile(`\b(\d{1,2}):\s+(\d{2})\b`)
 // hourSuffixRangeRE normalizes 24-hour "h" ranges like "19-21h".
 var hourSuffixRangeRE = regexp.MustCompile(`(?i)\b(\d{1,2})\s*([-–])\s*(\d{1,2})\s*h\b`)
 
+// hourLetterRE matches the letter that stands for the colon in "09h00".
+var hourLetterRE = regexp.MustCompile(`(?i)\b(\d{1,2})h(\d{2})\b`)
+
 // colonDateTimeSepRE converts a colon between a day number and a time into a comma.
 // In "February 3: 9am", the colon is a presentational separator, not a time separator.
 // Without this, "3:9" gets consumed as Time(3:09). Requires whitespace after the colon
@@ -195,31 +187,6 @@ var simpleTimeRangeRE = regexp.MustCompile(`(?i)^\s*(\d{1,2})(?::(\d{2}))?\s*([a
 // expandTwoDigitYears replaces 2-digit years in slash-separated date patterns
 // with 4-digit years (00-49 → 2000s, 50-99 → 1900s) before boundary splitting
 // would separate the components.
-// expandDayRange replaces a day range "N-M" with "N, N+1, ..., M" when followed
-// by a month name or "&"/"and" separator. Only expands when both N and M are valid
-// days (1-31) and N < M.
-func expandDayRange(input string) string {
-	expand := func(re *regexp.Regexp, input string) string {
-		return re.ReplaceAllStringFunc(input, func(match string) string {
-			sub := re.FindStringSubmatch(match)
-			start, _ := strconv.Atoi(sub[1])
-			end, _ := strconv.Atoi(sub[2])
-			if start < 1 || end > 31 || start >= end || end-start > 10 || end-start < 2 {
-				return match // not a valid day range or only 2 adjacent days (grammar handles those)
-			}
-			days := make([]string, 0, end-start+1)
-			for d := start; d <= end; d++ {
-				days = append(days, strconv.Itoa(d))
-			}
-			// sub[3] is the trailing context (month name or separator) — preserve it
-			return strings.Join(days, ", ") + " " + sub[3]
-		})
-	}
-	input = expand(dayRangeBeforeMonthRE, input)
-	input = expand(dayRangeBeforeSepRE, input)
-	return input
-}
-
 func expandTwoDigitYears(input string) string {
 	return twoDigitYearRE.ReplaceAllStringFunc(input, func(match string) string {
 		sub := twoDigitYearRE.FindStringSubmatch(match)
@@ -452,16 +419,16 @@ type preprocessResult struct {
 func preprocess(input string) preprocessResult {
 	debugf("in before processing: %q\n", input)
 
-	// Normalization: timezone paths, 2-digit years, day ranges.
+	// Normalization: timezone paths, 2-digit years.
 	input, ianaTimezones := replaceIANATimezones(input)
 	input = expandTwoDigitYears(input)
-	input = expandDayRange(input)
 
 	// Noise stripping.
 	for _, re := range noisePatterns {
 		input = re.ReplaceAllString(input, "")
 	}
 
+	input = dropNumberedLabels(input)
 	input = numberWeekdayCounts(input)
 
 	// Capture recurrence metadata before stripping recurrence prose.
@@ -472,6 +439,7 @@ func preprocess(input string) preprocessResult {
 		input = sp.re.ReplaceAllString(input, sp.repl)
 	}
 
+	input = hourLetterRE.ReplaceAllString(input, "$1:$2")
 	input = normalizeHourSuffixRanges(input)
 
 	// Collapse redundant 24h times after their 12h equivalents (Google Calendar ICS).
@@ -660,7 +628,7 @@ func (l *datetimeLexer) Lex(lval *yySymType) int {
 				return TIME_NAME
 			case "month":
 				return MONTH_WORD
-			case "of":
+			case "of", "de":
 				return OF
 			case "on":
 				return ON

@@ -129,6 +129,15 @@ var RecurrenceWeeklyWed = &Recurrence{Frequency: FrequencyWeekly, Weekdays: []ti
 // dt creates a DateTime from leaf Date, Time, and TimeZone fixtures.
 func dt(d *Date, t *Time, tz *TimeZone) *DateTime { return NewDateTime(d, t, tz) }
 
+// NewRangesFromDatesTimeRange gives each date the same hours.
+func NewRangesFromDatesTimeRange(dates []*Date, startTime *Time, endTime *Time, tz *TimeZone) *DateTimeRanges {
+	r := &DateTimeRanges{}
+	for _, date := range dates {
+		r.Items = append(r.Items, NewRange(dt(date, startTime, tz), dt(date, endTime, tz)))
+	}
+	return r
+}
+
 // withRec sets the Recurrence on a DateTimeRanges and returns it (for inline use in test table).
 func withRec(rs *DateTimeRanges, rec *Recurrence) *DateTimeRanges {
 	rs.Recurrence = rec
@@ -441,9 +450,9 @@ func TestParse(t *testing.T) {
 		{in: "1, 2, 3, 4 Feb", want: NewRangesWithStartDates(DateForFeb01, DateForFeb02, DateForFeb03, DateForFeb04)},
 		{in: "1, 2, 3, 4, 5 Feb", want: NewRangesWithStartDates(DateForFeb01, DateForFeb02, DateForFeb03, DateForFeb04, DateForFeb05)},
 		{in: "1, 2, 3 Feb and 2 Mar", want: NewRangesWithStartDates(DateForFeb01, DateForFeb02, DateForFeb03, DateForMar02)},
-		{in: "1-3 Feb and 2 Mar", want: NewRangesWithStartDates(DateForFeb01, DateForFeb02, DateForFeb03, DateForMar02)},
-		{in: "1-3 & 5 February", want: NewRangesWithStartDates(DateForFeb01, DateForFeb02, DateForFeb03, DateForFeb05)},
-		{in: "1-4 & 6 February", want: NewRangesWithStartDates(DateForFeb01, DateForFeb02, DateForFeb03, DateForFeb04, DateForFeb06)},
+		{in: "1-3 Feb and 2 Mar", want: NewRanges(NewRangeWithStartEndDates(DateForFeb01, DateForFeb03), NewRangeWithStart(dt(DateForMar02, nil, nil)))},
+		{in: "1-3 & 5 February", want: NewRanges(NewRangeWithStartEndDates(DateForFeb01, DateForFeb03), NewRangeWithStart(dt(DateForFeb05, nil, nil)))},
+		{in: "1-4 & 6 February", want: NewRanges(NewRangeWithStartEndDates(DateForFeb01, DateForFeb04), NewRangeWithStart(dt(DateForFeb06, nil, nil)))},
 
 		// MDY
 		{in: "Feb 1, 2 2023", want: NewRangesWithStartDates(DateFor2023Feb01, DateFor2023Feb02)},

@@ -18,7 +18,7 @@ Verified by: `TestMigration072ExplicitRangeYears`, `TestMigration072IFSSelfLedDa
 
 ## Block-scoped shared-year days
 
-The saved IFS training #1703 block ends in `Bridge days: March 20 and April 23, 2027`. Both bridge days belong to the same advertised year; a block window must not stop at the second month and accept the first day under a 2026 default. `parseBlockSharedYearDays` admits only the bounded six-word, two-named-month conjunction with a trailing year, then delegates the complete expression to the already existing grammar. A full valid result is required before adopting the group. Ordinary next-anchor boundaries, label-year context and completeness-triggered parsing remain unchanged for all other input shapes; no year is carried across unrelated entries or arbitrary prose.
+The saved IFS training #1703 block ends in `Bridge days: March 20 and April 23, 2027`. Both bridge days belong to the same advertised year; a block window must not stop at the second month and accept the first day under a 2026 default. A window therefore goes on across what joins two dates, or a date and its year, and delegates the complete expression to the grammar; see "Block windows end where the expression ends" in [README.md](README.md). Label-year context and completeness-triggered parsing remain unchanged; no year is carried across unrelated entries or arbitrary prose.
 
 Verified by: `TestMigration072IFS1703BridgeDays`, including the full four-module schedule and both date-only bridge days with default year zero and 2026; the existing `TestParse` and block-parser suites remain compatibility oracles.
 

@@ -237,13 +237,11 @@ func TestParseBlockYearLabelContext(t *testing.T) {
 		{
 			// The trailing January entry regresses from December and must
 			// advance to 2027 while every earlier item stays under the 2026
-			// label. ("September 29 - October 1" splits at the October month
-			// anchor into two single-day items — the pre-existing windowing
-			// shape, unchanged by the year context.)
+			// label. "September 29 - October 1" stays one range.
 			name:       "december_to_january_regression_advances_year",
 			in:         "2026: August 4-6, September 2, September 29 - October 1, November 2, December 1-3, January 5-7",
 			opts:       opts,
-			wantString: "2026-08-04 - 2026-08-06, 2026-09-02, 2026-09-29, 2026-10-01, 2026-11-02, 2026-12-01 - 2026-12-03, 2027-01-05 - 2027-01-07",
+			wantString: "2026-08-04 - 2026-08-06, 2026-09-02, 2026-09-29 - 2026-10-01, 2026-11-02, 2026-12-01 - 2026-12-03, 2027-01-05 - 2027-01-07",
 		},
 		{
 			// No label: year-less expressions keep resolving under the

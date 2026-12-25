@@ -90,6 +90,7 @@ package datetime
 %type <TimeZone> RFC3339TimeZone
 
 %type <string> Day
+%type <string> DayOrDays
 %type <string> Month
 %type <string> Weekday
 %type <string> WeekdayOpt
@@ -163,33 +164,23 @@ DateTimeRanges:
 | DateTimeRanges RangesSepPlus DateTimeRange {$$ = AppendDateTimeRanges($1, $3)}
 
   // "Feb 3, 4"
-| Month DayPlus1 {$$ = NewRangesWithStartDates(NewRawDateFromMDsYs($1, $2, nil)...)}
+| Month DayPlus1 {$$ = NewRanges(newDays($2, $1, nil)...)}
   // "3, 4 Feb"
-| DayPlus1 Month {$$ = NewRangesWithStartDates(NewRawDateFromDsMYs($1, $2, nil)...)}
+| DayPlus1 Month {$$ = NewRanges(newDays($1, $2, nil)...)}
 
   // "Feb 3, 4 2023"
-| Month DayPlus1 Year {$$ = NewRangesWithStartDates(NewRawDateFromMDsYs($1, $2, $3)...)}
+| Month DayPlus1 Year {$$ = NewRanges(newDays($2, $1, $3)...)}
   // "Feb 3, 4 and Mar 5 2023"
-| Month DayPlus AND Month DayPlus Year {$$ = NewRangesWithStartDates(append(NewRawDateFromMDsYs($1, $2, $6), NewRawDateFromMDsYs($4, $5, $6)...)...)}
+| Month DayPlus AND Month DayPlus Year {$$ = NewRanges(append(newDays($2, $1, $6), newDays($5, $4, $6)...)...)}
   // "3, 4 Feb 2023"
-| DayPlus1 Month Year {$$ = NewRangesWithStartDates(NewRawDateFromDsMYs($1, $2, $3)...)}
+| DayPlus1 Month Year {$$ = NewRanges(newDays($1, $2, $3)...)}
   // "3, 4 Feb and 5 Mar 2023"
-| DayPlus Month AND DayPlus Month Year {$$ = NewRangesWithStartDates(append(NewRawDateFromDsMYs($1, $2, $6), NewRawDateFromDsMYs($4, $5, $6)...)...)}
-
-  // "Feb 1-2, 3-4"
-| Month Day RangeSep Day Day RangeSep Day {$$ = NewRanges(NewRangeWithStartEndDates(NewRawDateFromMDY($1, $2, nil), NewRawDateFromMDY($1, $4, nil)), NewRangeWithStartEndDates(NewRawDateFromMDY($1, $5, nil), NewRawDateFromMDY($1, $7, nil)))}
-  // "1-2, 3-4 Feb"
-| Day RangeSep Day Day RangeSep Day Month {$$ = NewRanges(NewRangeWithStartEndDates(NewRawDateFromDMY($1, $7, nil), NewRawDateFromDMY($3, $7, nil)), NewRangeWithStartEndDates(NewRawDateFromDMY($4, $7, nil), NewRawDateFromDMY($6, $7, nil)))}
+| DayPlus Month AND DayPlus Month Year {$$ = NewRanges(append(newDays($1, $2, $6), newDays($4, $5, $6)...)...)}
 
   // "Feb 1-2, Mar 3-4"
 | Month Day RangeSep Day Month Day RangeSep Day {$$ = NewRanges(NewRangeWithStartEndDates(NewRawDateFromMDY($1, $2, nil), NewRawDateFromMDY($1, $4, nil)), NewRangeWithStartEndDates(NewRawDateFromMDY($5, $6, nil), NewRawDateFromMDY($5, $8, nil)))}
   // "1-2 Feb, 3-4 Mar"
 | Day RangeSep Day Month Day RangeSep Day Month {$$ = NewRanges(NewRangeWithStartEndDates(NewRawDateFromDMY($1, $4, nil), NewRawDateFromDMY($3, $4, nil)), NewRangeWithStartEndDates(NewRawDateFromDMY($5, $8, nil), NewRawDateFromDMY($7, $8, nil)))}
-
-  // "Feb 1-2, 3-4 2023"
-| Month Day RangeSep Day Day RangeSep Day Year {$$ = NewRanges(NewRangeWithStartEndDates(NewRawDateFromMDY($1, $2, $8), NewRawDateFromMDY($1, $4, $8)), NewRangeWithStartEndDates(NewRawDateFromMDY($1, $5, $8), NewRawDateFromMDY($1, $7, $8)))}
-  // "1-2, 3-4 Feb 2023"
-| Day RangeSep Day Day RangeSep Day Month Year {$$ = NewRanges(NewRangeWithStartEndDates(NewRawDateFromDMY($1, $7, $8), NewRawDateFromDMY($3, $7, $8)), NewRangeWithStartEndDates(NewRawDateFromDMY($4, $7, $8), NewRawDateFromDMY($6, $7, $8)))}
 
   // "Feb 1-2, Mar 3-4 2023"
 | Month Day RangeSep Day Month Day RangeSep Day Year {$$ = NewRanges(NewRangeWithStartEndDates(NewRawDateFromMDY($1, $2, $9), NewRawDateFromMDY($1, $4, $9)), NewRangeWithStartEndDates(NewRawDateFromMDY($5, $6, $9), NewRawDateFromMDY($5, $8, $9)))}
@@ -218,17 +209,17 @@ DateTimeRanges:
   // "3rd & 4th February, 9:00 am - noon Eastern time" (DM)
 | Day AND Day Month DateTimeSepPlus Time RangeSepOpt Time TimeZone {$$ = NewRanges(NewRange(NewDateTime(NewRawDateFromDMY($1, $4, nil), $6, $9), NewDateTime(NewRawDateFromDMY($1, $4, nil), $8, $9)), NewRange(NewDateTime(NewRawDateFromDMY($3, $4, nil), $6, $9), NewDateTime(NewRawDateFromDMY($3, $4, nil), $8, $9)))}
   // "February 1, 8, and 15 9:00am - 12:00pm (ET)" — multi-day with time range and timezone (MD)
-| Month DayPlus1 Time RangeSepOpt Time TimeZone {$$ = NewRangesFromDatesTimeRange(NewRawDateFromMDsYs($1, $2, nil), $3, $5, $6)}
+| Month DayPlus1 Time RangeSepOpt Time TimeZone {$$ = newDaysWithHours(newDays($2, $1, nil), $3, $5, $6)}
   // "1, 8, and 15 February 9:00am - 12:00pm (ET)" (DM)
-| DayPlus1 Month Time RangeSepOpt Time TimeZone {$$ = NewRangesFromDatesTimeRange(NewRawDateFromDsMYs($1, $2, nil), $3, $5, $6)}
+| DayPlus1 Month Time RangeSepOpt Time TimeZone {$$ = newDaysWithHours(newDays($1, $2, nil), $3, $5, $6)}
   // "February 1, 8, 10 2023 7:00am - 11:00am (SAST)" — multi-day with year and time range (MD)
-| Month DayPlus1 Year Time RangeSepOpt Time TimeZoneOpt {$$ = NewRangesFromDatesTimeRange(NewRawDateFromMDsYs($1, $2, $3), $4, $6, $7)}
+| Month DayPlus1 Year Time RangeSepOpt Time TimeZoneOpt {$$ = newDaysWithHours(newDays($2, $1, $3), $4, $6, $7)}
   // "1, 8, 10 February 2023 7:00am - 11:00am (SAST)" (DM)
-| DayPlus1 Month Year Time RangeSepOpt Time TimeZoneOpt {$$ = NewRangesFromDatesTimeRange(NewRawDateFromDsMYs($1, $2, $3), $4, $6, $7)}
+| DayPlus1 Month Year Time RangeSepOpt Time TimeZoneOpt {$$ = newDaysWithHours(newDays($1, $2, $3), $4, $6, $7)}
   // "1, 3 Feb and 2 Mar 2023 5pm - 9pm (SAST)" — multi-month day list with year and time range (DM)
-| DayPlus Month AND DayPlus Month Year Time RangeSepOpt Time TimeZoneOpt {$$ = NewRangesFromDatesTimeRange(append(NewRawDateFromDsMYs($1, $2, $6), NewRawDateFromDsMYs($4, $5, $6)...), $7, $9, $10)}
+| DayPlus Month AND DayPlus Month Year Time RangeSepOpt Time TimeZoneOpt {$$ = newDaysWithHours(append(newDays($1, $2, $6), newDays($4, $5, $6)...), $7, $9, $10)}
   // "Feb 1, 3 and Mar 2 2023 5pm - 9pm (SAST)" (MD)
-| Month DayPlus AND Month DayPlus Year Time RangeSepOpt Time TimeZoneOpt {$$ = NewRangesFromDatesTimeRange(append(NewRawDateFromMDsYs($1, $2, $6), NewRawDateFromMDsYs($4, $5, $6)...), $7, $9, $10)}
+| Month DayPlus AND Month DayPlus Year Time RangeSepOpt Time TimeZoneOpt {$$ = newDaysWithHours(append(newDays($2, $1, $6), newDays($5, $4, $6)...), $7, $9, $10)}
   // "Feb. 3, 2023 12:00pm, 3:00pm" — comma-separated times sharing a date
   // Use COLON (not TimeSep which includes PERIOD) to avoid matching "Thu, 02.03.2023"
 | DateTime COMMA INT COLON INT Am {$$ = NewRanges(NewRangeWithStart($1), NewRangeWithStart(NewDateTime($1.Date, NewAMTime($3, $5, nil, nil), $1.TimeZone)))}
@@ -273,6 +264,9 @@ WeekdayCount:
 ExplicitYearDateRanges:
   ExplicitYearDateRange ExplicitYearDateRange {$$ = NewRanges($1, $2)}
 | ExplicitYearDateRanges ExplicitYearDateRange {$$ = AppendDateTimeRanges($1, $2)}
+  // Two days that share a year can follow the ranges behind a label, as in
+  // "Bridge Days: 23 September and 28 October, 2026".
+| ExplicitYearDateRanges ColonOpt Day Month AND Day Month Year {$$ = AppendDateTimeRanges(AppendDateTimeRanges($1, NewRangeWithStartDate(NewRawDateFromDMY($3, $4, $8))), NewRangeWithStartDate(NewRawDateFromDMY($6, $7, $8)))}
 ;
 
 
@@ -300,19 +294,24 @@ RangesSep:
 | COMMA
 ;
 
-
+// The days printed for one month: "3, 4", "1-3 & 5", "13-15 and 19-20".
 DayPlus:
-  Day {$$ = []string{$1}}
+  DayOrDays {$$ = []string{$1}}
 | DayPlus1
 ;
 
 
 DayPlus1:
-  Day Day {$$ = []string{$1, $2}}
-| DayPlus1 Day {$$ = append($1, $2)}
-| DayPlus1 AND Day {$$ = append($1, $3)}
+  DayOrDays DayOrDays {$$ = []string{$1, $2}}
+| DayOrDays AND DayOrDays {$$ = []string{$1, $3}}
+| DayPlus1 DayOrDays {$$ = append($1, $2)}
+| DayPlus1 AND DayOrDays {$$ = append($1, $3)}
 ;
 
+DayOrDays:
+  Day
+| Day RangeSep Day {$$ = $1 + "-" + $3}
+;
 
 //
 // Date Time Range

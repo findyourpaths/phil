@@ -170,19 +170,6 @@ func NewRangesWithStartEndRanges(start *DateTimeRange, end *DateTimeRange) *Date
 	return r
 }
 
-// NewRangesFromDatesTimeRange creates one time range per date from a list of
-// dates, a shared start time, end time, and optional timezone. Used for
-// patterns like "February 1, 8, 15 9am-12pm ET" → three ranges.
-func NewRangesFromDatesTimeRange(dates []*Date, startTime *Time, endTime *Time, tz *TimeZone) *DateTimeRanges {
-	r := &DateTimeRanges{}
-	for _, date := range dates {
-		r.Items = append(r.Items, NewRange(
-			NewDateTime(date, startTime, tz),
-			NewDateTime(date, endTime, tz)))
-	}
-	return r
-}
-
 func NewRangesWithStartEndDates(start *Date, end *Date) *DateTimeRanges {
 	return &DateTimeRanges{Items: []*DateTimeRange{NewRangeWithStartEndDates(start, end)}}
 }
@@ -1213,14 +1200,6 @@ func NewRawDateFromAmbiguous(weekdayName string, first string, last string, year
 	return &Date{unknown: []any{first, last}, Year: year, wd: weekdayFromName(weekdayName)}
 }
 
-func NewRawDateFromDsMYs(daysAny []string, monthAny any, yearAny any) []*Date {
-	rs := []*Date{}
-	for _, dayAny := range daysAny {
-		rs = append(rs, NewRawDateFromDMY(dayAny, monthAny, yearAny))
-	}
-	return rs
-}
-
 func NewRawDateFromDMY(dayAny any, monthAny any, yearAny any) *Date {
 	day := findInt(dayUnit, dayAny)
 	month := findInt(monthUnit, monthAny)
@@ -1233,14 +1212,6 @@ func NewRawDateFromWDMY(weekdayName string, dayAny any, monthAny any, yearAny an
 	month := findInt(monthUnit, monthAny)
 	year := findInt(yearUnit, yearAny)
 	return &Date{Day: day, Month: time.Month(month), Year: year, wd: weekdayFromName(weekdayName)}
-}
-
-func NewRawDateFromMDsYs(monthAny any, daysAny []string, yearAny any) []*Date {
-	rs := []*Date{}
-	for _, dayAny := range daysAny {
-		rs = append(rs, NewRawDateFromMDY(monthAny, dayAny, yearAny))
-	}
-	return rs
 }
 
 func NewRawDateFromMDY(monthAny any, dayAny any, yearAny any) *Date {
