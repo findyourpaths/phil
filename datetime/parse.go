@@ -18,6 +18,7 @@ import (
 
 // yearMonthRE matches ISO 8601 YYYY-MM format (e.g. "2023-02").
 var yearMonthRE = regexp.MustCompile(`^\d{4}-\d{2}$`)
+var printedYearRE = regexp.MustCompile(`\b(?:19|20)\d{2}\b`)
 
 // DoDebug controls debug logging. Use atomic access for goroutine safety.
 var DoDebug atomic.Bool
@@ -262,6 +263,10 @@ readings:
 		if candidateErr == nil {
 			if rs != nil {
 				candidateErr = validateCandidate(rs, lexer.recurrence, opts)
+				// The check above gives each day its year.
+				if !printedYearRE.MatchString(in) {
+					wrapListOfDays(rs, yearOfYearlessDays(opts))
+				}
 			} else {
 				candidateErr = errors.New("grammar reading has no datetime value")
 			}

@@ -83,3 +83,28 @@ func TestParseDaysAndRangesOfAMonth(t *testing.T) {
 		}
 	}
 }
+
+// Roxanne Manning's courses print their days line by line from September to April without a year,
+// with or without hours.
+func TestParseDaysIntoTheNextYear(t *testing.T) {
+	given := ParseOptions{DefaultYear: 2026}
+	expected := ParseOptions{MinDateTime: &DateTime{Date: &Date{Year: 2026, Month: time.December, Day: 28}}}
+	for _, tt := range []struct {
+		opts     ParseOptions
+		in, want string
+	}{
+		{given, "December 12:\n\nDecember 13:\n\nJanuary 9:\n\nApril 17:", "2026-12-12, 2026-12-13, 2027-01-09, 2027-04-17"},
+		{expected, "December 12:\n\nDecember 13:\n\nJanuary 9:", "2026-12-12, 2026-12-13, 2027-01-09"},
+		{
+			given, "December 12: 9:00 am-4:00 pm\n\nJanuary 8: 9:00 am-4:00 pm",
+			"2026-12-12T09:00:00 - 2026-12-12T16:00:00, 2027-01-08T09:00:00 - 2027-01-08T16:00:00",
+		},
+		{given, "January 9:\n\nDecember 12:", "2026-01-09, 2026-12-12"},
+		{given, "December 12, 2026 and January 9, 2026", "2026-12-12, 2026-01-09"},
+	} {
+		got, err := Parse(tt.in, tt.opts)
+		if err != nil || got.String() != tt.want {
+			t.Errorf("Parse(%q)\n got %v, %v\nwant %s", tt.in, got, err, tt.want)
+		}
+	}
+}
