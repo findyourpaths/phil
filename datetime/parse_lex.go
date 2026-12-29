@@ -1,6 +1,7 @@
 package datetime
 
 import (
+	"cmp"
 	"errors"
 	"go/scanner"
 	"go/token"
@@ -136,9 +137,9 @@ var commaBeforeAndRE = regexp.MustCompile(`(?i),\s+and\b`)
 // the comma between Month and Day-Month with " and". Without "and", the grammar has no
 // rule to bind both months to a shared trailing Year, so the first month's items get year=0.
 // Matches DM order only: "Day(s) Month, Day(s) Month" where Month is a full or abbreviated name.
-// The second group may contain up to 31 comma-separated day tokens; the
+// The second group may contain up to 31 comma- or conjunction-separated day tokens; the
 // existing shared-year day-list grammar, not clock productions, owns them.
-var multiMonthCommaRE = regexp.MustCompile(`(?i)(` + monthNamesRE + `)\s*,\s*(\d{1,2}(?:\s*,\s*\d{1,2}){0,30}\s+` + monthNamesRE + `)`)
+var multiMonthCommaRE = regexp.MustCompile(`(?i)(` + monthNamesRE + `)\s*,\s*(\d{1,2}(?:\s*(?:,|&|\band\b)\s*\d{1,2}){0,30}\s+` + monthNamesRE + `)`)
 
 // monthNamesRE matches English and Portuguese month names (full and common abbreviations).
 const monthNamesRE = `(?:jan(?:uary|eiro)?|feb(?:ruary)?|fev(?:ereiro)?|mar(?:ch|[çc]o)?|apr(?:il)?|abr(?:il)?|may|maio|jun(?:e|ho)?|jul(?:y|ho)?|aug(?:ust)?|ago(?:sto)?|sep(?:t?(?:ember)?|tembro)?|set(?:embro)?|oct(?:ober)?|out(?:ubro)?|nov(?:ember|embro)?|dec(?:ember)?|dez(?:embro)?)`
@@ -202,25 +203,18 @@ func expandTwoDigitYears(input string) string {
 	})
 }
 
-// replaceIANATimezones replaces ordinary IANA timezone paths with their standard
-// abbreviation before input preprocessing splits them at the "/". Fixed-offset
-// Etc/GMT names retain their exact IANA identity through an alphabetic placeholder;
-// treating their suffix as a numeric offset would reverse the IANA/POSIX semantics.
+// replaceIANATimezones preserves valid IANA names through alphabetic placeholders
+// before preprocessing splits paths or interprets Etc/GMT signs as numeric offsets.
 func replaceIANATimezones(input string) (string, map[string]string) {
 	ianaTimezones := map[string]string{}
 	input = ianaTimezoneRE.ReplaceAllStringFunc(input, func(match string) string {
 		if _, err := time.LoadLocation(match); err != nil {
 			return match
 		}
-		if strings.HasPrefix(match, "Etc/GMT+") || strings.HasPrefix(match, "Etc/GMT-") {
-			placeholder := "PhilIanaTimezone" + strings.Repeat("X", len(ianaTimezones)+1)
-			ianaTimezones[placeholder] = match
-			return placeholder
-		}
-		if tz, _ := timezoneTZ.GetTzInfo(match); tz != nil {
-			return tz.ShortGeneric()
-		}
-		return match
+		placeholder := "PhilIanaTimezone" + strings.Repeat("X", len(ianaTimezones)+1)
+		match = cmp.Or(map[string]string{"US/Alaska": "America/Anchorage", "US/Aleutian": "America/Adak", "US/Arizona": "America/Phoenix", "US/Central": "America/Chicago", "US/East-Indiana": "America/Indiana/Indianapolis", "US/Eastern": "America/New_York", "US/Hawaii": "Pacific/Honolulu", "US/Indiana-Starke": "America/Indiana/Knox", "US/Michigan": "America/Detroit", "US/Mountain": "America/Denver", "US/Pacific": "America/Los_Angeles", "US/Samoa": "Pacific/Pago_Pago"}[match], match)
+		ianaTimezones[placeholder] = match
+		return placeholder
 	})
 	return input, ianaTimezones
 }

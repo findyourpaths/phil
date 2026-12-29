@@ -621,7 +621,7 @@ func TestParse(t *testing.T) {
 		{in: "Feb 3 12pm - ET", want: NewRangesWithStartDateTimes(dt(DateForFeb03, TimeFor12PM, TimeZoneForET))},
 		{in: "Feb 3 12pm in ET", want: NewRangesWithStartDateTimes(dt(DateForFeb03, TimeFor12PM, TimeZoneForET))},
 		{in: "Feb 3 12pm Eastern", want: NewRangesWithStartDateTimes(dt(DateForFeb03, TimeFor12PM, TimeZoneForEastern))},
-		{in: "Feb 3 12pm US/Eastern", want: NewRangesWithStartDateTimes(dt(DateForFeb03, TimeFor12PM, TimeZoneForET))},
+		{in: "Feb 3 12pm US/Eastern", want: NewRangesWithStartDateTimes(dt(DateForFeb03, TimeFor12PM, &TimeZone{Name: "America/New_York"}))},
 		{in: "FEBRUARY 3RD 12 PM ET, ON FRIDAY", want: NewRangesWithStartDateTimes(dt(DateForFeb03, TimeFor12PM, TimeZoneForET))},
 		// {in: "Feb 3 12pm", want: NewRangesWithStartDateTimes(dt(DateForFeb03, TimeFor12PM, TimeZoneForEast)), minDT: DateTimeForEast, wantDiff: true},
 		{in: "Starting February 3rd at 12pm (ET) - Virtually.", want: NewRangesWithStartDateTimes(dt(DateForFeb03, TimeFor12PM, TimeZoneForET))},
@@ -1332,6 +1332,58 @@ func TestParseDefaultYear(t *testing.T) {
 		t.Fatalf("default year cache variation 2026 parse: %v", err)
 	} else {
 		assertStartDate(t, got, 2026, time.May, 29)
+	}
+}
+
+func TestParsePhoenixInSummer(t *testing.T) {
+	got, err := Parse("July 8, 2026 10:00 AM America/Phoenix", ParseOptions{})
+	if err != nil || got == nil || len(got.Items) != 1 || got.Items[0].Start == nil {
+		t.Fatalf("Parse = %v, %v; want one start", got, err)
+	}
+	start := got.Items[0].Start
+	if name := start.IANAName(); name != "America/Phoenix" {
+		t.Errorf("zone = %q, want America/Phoenix", name)
+	}
+	want := time.Date(2026, time.July, 8, 17, 0, 0, 0, time.UTC)
+	if instant := start.ToTime(); instant == nil || !instant.Equal(want) {
+		t.Errorf("instant = %v, want %v", instant, want)
+	}
+}
+
+func TestParseExplicitIANA(t *testing.T) {
+	tests := []struct{ name, input, zone, start, end string }{
+		{"cnvc_dutch_ten_day", "Saturday, Oct 24, 2026 10:00 AM — Sunday, Jun 27, 2027 4:00 PM Europe/Amsterdam", "Europe/Amsterdam", "2026-10-24T10:00:00", "2027-06-27T16:00:00"},
+		{"cnvc_london_control", "Saturday, Nov 14, 2026 2:00 PM — Sunday, Nov 15, 2026 5:00 PM Europe/London", "Europe/London", "2026-11-14T14:00:00", "2026-11-15T17:00:00"},
+		{"cnvc_poland_unstated_zone", "Thursday, 13-May-2027 — Saturday, 22-May-2027", "", "2027-05-13", "2027-05-22"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := Parse(tc.input, ParseOptions{})
+			if err != nil || got == nil || len(got.Items) != 1 {
+				t.Fatalf("Parse = %v, %v; want one range", got, err)
+			}
+			for i, endpoint := range []*DateTime{got.Items[0].Start, got.Items[0].End} {
+				want := []string{tc.start, tc.end}[i]
+				if endpoint == nil || endpoint.Date == nil {
+					t.Fatalf("endpoint %d missing", i)
+				}
+				if name := endpoint.IANAName(); name != tc.zone {
+					t.Errorf("endpoint %d zone = %q, want page-stated %q", i, name, tc.zone)
+				}
+				civil := fmt.Sprintf("%04d-%02d-%02d", endpoint.Date.Year, endpoint.Date.Month, endpoint.Date.Day)
+				if strings.Contains(want, "T") {
+					if endpoint.Time == nil {
+						t.Fatalf("endpoint %d lost clock", i)
+					}
+					civil = endpoint.ToTime().Format("2006-01-02T15:04:05")
+				} else if endpoint.Time != nil {
+					t.Errorf("endpoint %d invented clock", i)
+				}
+				if civil != want {
+					t.Errorf("endpoint %d = %q, want %q", i, civil, want)
+				}
+			}
+		})
 	}
 }
 

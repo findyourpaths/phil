@@ -95,6 +95,7 @@ Key design decisions:
 
 ## Conventions
 
+- **Explicit IANA cities keep their identity**: protect valid IANA names with the existing lexer placeholder; canonicalize only the closed twelve-name `US/*` legacy alias map from tzdata, never arbitrary links (which can merge cities). Unstated zones remain unstated; abbreviation handling is unchanged.
 - **Regenerate after grammar changes**: `cd phil/datetime && go generate -v ./...` — runs goyacc then glr-generate. Use `goyacc` of `golang.org/x/tools` v0.53.0: an older one rewrites the parse tables without a grammar change
 - **Conflicts are expected**: the GLR parser handles shift/reduce and reduce/reduce conflicts by exploring all paths; conflict counts in `go generate` output are informational
 - **"never reduced" warnings** for `*PrefixPlus` rules are expected (the Plus variant handles repetition)

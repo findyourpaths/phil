@@ -218,6 +218,8 @@ DateTimeRanges:
 | DayPlus1 Month Year Time RangeSepOpt Time TimeZoneOpt {$$ = newDaysWithHours(newDays($1, $2, $3), $4, $6, $7)}
   // "1, 3 Feb and 2 Mar 2023 5pm - 9pm (SAST)" — multi-month day list with year and time range (DM)
 | DayPlus Month AND DayPlus Month Year Time RangeSepOpt Time TimeZoneOpt {$$ = newDaysWithHours(append(newDays($1, $2, $6), newDays($4, $5, $6)...), $7, $9, $10)}
+  // "29 Nov-02 Dec & 06-09 Dec 2027 09h00 -12h30 SAST"
+| Day Month RangeSepPlus Day Month AND Day RangeSepPlus Day Month Year Time RangeSepPlus Time TimeZoneOpt {$$ = NewRanges(newRangeOfDays(NewRawDateFromDMY($1, $2, nil), NewRawDateFromDMY($4, $5, $11), NewRange(NewDateTime(nil, $12, $15), NewDateTime(nil, $14, $15))), newRangeOfDays(NewRawDateFromDMY($7, $10, $11), NewRawDateFromDMY($9, $10, $11), NewRange(NewDateTime(nil, $12, $15), NewDateTime(nil, $14, $15))))}
   // "Feb 1, 3 and Mar 2 2023 5pm - 9pm (SAST)" (MD)
 | Month DayPlus AND Month DayPlus Year Time RangeSepOpt Time TimeZoneOpt {$$ = newDaysWithHours(append(newDays($2, $1, $6), newDays($5, $4, $6)...), $7, $9, $10)}
   // "Feb. 3, 2023 12:00pm, 3:00pm" — comma-separated times sharing a date
