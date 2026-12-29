@@ -20,8 +20,8 @@ import (
 // reduces a stray month/year token to a silently-incomplete date (a Date
 // with Year, Month, or Day left at zero — e.g. "2026-00-00"). ParseBlock
 // avoids that failure mode by scanning the block for date-triggering
-// anchors (a month name, a plausible year, or "today"/"tomorrow"/
-// "yesterday"), and for each anchor, checking the first grammar interpretation
+// anchors (a month name, a standalone ISO date, a plausible year, or a
+// relative-day word), and for each anchor, checking the first grammar interpretation
 // of a window starting at that anchor, growing the window rightward one
 // whitespace-delimited word at a time until that reading passes validation
 // and has no incomplete date fields (see parseBlockWindow for
@@ -402,8 +402,8 @@ type BlockExtraction struct {
 	// in document order.
 	Items []BlockItem
 	// HasResidue is true when some date-triggering text (a year, a month
-	// name, "today"/"tomorrow"/"yesterday") never resolved into a complete
-	// item — for example a bare year or a month name with no day. Callers
+	// name, an ISO-shaped date, or a relative-day word) never resolved into
+	// a complete item — for example a bare year or a month name with no day. Callers
 	// can use this to detect silent partial success: the block had
 	// date-bearing content that ParseBlock could not turn into a complete
 	// date.
@@ -514,6 +514,7 @@ func bilingualMonthWord(w string) string {
 }
 
 var blockYearRE = regexp.MustCompile(`^(?:17|18|19|20|21)\d{2}$`)
+var blockISODateWordRE = regexp.MustCompile(`^(?:17|18|19|20|21)\d{2}-\d{2}-\d{2}$`)
 
 var blockRelativeDayWords = map[string]bool{
 	"today":     true,
@@ -523,13 +524,10 @@ var blockRelativeDayWords = map[string]bool{
 
 // isAnchorWord reports whether a word (already run through
 // bilingualMonthWord) is a date-triggering token: a recognized month name,
-// a plausible 4-digit year, or a relative-day word. These are the same
-// token classes the datetimeLexer itself classifies as MONTH_NAME, YEAR,
-// and RELATIVE_DAY — ParseBlock's anchors are exactly the positions where
-// the grammar's own vocabulary says a date could start, so the windowing
-// stays general instead of keying off any site-specific label shape.
+// a plausible 4-digit year, a relative-day word, or a standalone ISO date.
+// A standalone ISO date reaches the grammar's RFC3339Date rule.
 func isAnchorWord(w string) bool {
-	return isMonthOrRelativeDayWord(w) || isYearWord(w)
+	return isMonthOrRelativeDayWord(w) || isYearWord(w) || blockISODateWordRE.MatchString(trimWordPunct(w))
 }
 
 // isMonthOrRelativeDayWord reports whether w is a recognized month name or a

@@ -139,6 +139,38 @@ func TestParseLabeledMultirangeBlock(t *testing.T) {
 // measure ParseBlock's wall time on input of realistic size and density.
 var blockBenchInput = ifs1494Block + "\n" + ifs1463Block + "\n" + ifs1463Block
 
+func TestParseBlockIntegralLifeISODate(t *testing.T) {
+	// Witt & Wisdom prints the day and "2 pm – 3:30 pm PT" in separate
+	// fields. Paths asks ParseBlock for the derived day before pairing it
+	// with that adjacent clock span.
+	const day = "2027-01-02"
+	block, err := ParseBlock(day, ParseOptions{})
+	if err != nil || block == nil || len(block.Items) != 1 || block.HasResidue {
+		t.Fatalf("ParseBlock(%q) = %#v, %v; want one complete date", day, block, err)
+	}
+	item := block.Items[0]
+	if item.Range.Start.Date.String() != day || item.Start != 0 || item.End != len(day) {
+		t.Fatalf("ParseBlock(%q) item = %+v; want exact day and offsets", day, item)
+	}
+	ranges, err := Parse(day+" | 2 pm – 3:30 pm PT", ParseOptions{})
+	if err != nil || ranges == nil || len(ranges.Items) != 1 {
+		t.Fatalf("Parse Witt & Wisdom schedule = %#v, %v; want one interval", ranges, err)
+	}
+	rng := ranges.Items[0]
+	if rng.Start.String() != "2027-01-02T14:00:00-08:00" || rng.End.String() != "2027-01-02T15:30:00-08:00" {
+		t.Fatalf("Witt & Wisdom interval = %s; want January 2, 14:00–15:30 Pacific", rng)
+	}
+}
+
+func TestParseBlockDoesNotReadISODateInsideCode(t *testing.T) {
+	for _, text := range []string{"Reference AB-2027-01-02", "Serial 2027-01-02-X", "Call 1-800-555-1212", "Order no. 4821-10-12"} {
+		block, err := ParseBlock(text, ParseOptions{})
+		if err != nil || block == nil || len(block.Items) != 0 || block.HasResidue {
+			t.Errorf("ParseBlock(%q) = %#v, %v; want no date or residue", text, block, err)
+		}
+	}
+}
+
 // BenchmarkParseBlock measures wall time on a realistic block (see the
 // design constraint in the block-scoped extraction task: block-scoped
 // extraction must not exhibit pathological GLR blowup on realistic input).
