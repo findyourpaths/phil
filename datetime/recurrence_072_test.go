@@ -5,6 +5,28 @@ import (
 	"time"
 )
 
+func TestBoundedWeeklyWithLeadingWeekday(t *testing.T) {
+	input := "Wednesdays January 13 thru March 10,  2027\n8:30 – 10:30AM PT"
+	ranges, err := Parse(input, ParseOptions{DefaultYear: 2026})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessions := ranges.Occurrences()
+	if len(sessions) != 9 {
+		t.Fatalf("want nine weekly sessions, got %d from %v", len(sessions), ranges)
+	}
+	first := time.Date(2027, time.January, 13, 0, 0, 0, 0, time.UTC)
+	for i, session := range sessions {
+		day := first.AddDate(0, 0, 7*i).Format(time.DateOnly)
+		if session.Start.Date.String() != day || session.End.Date.String() != day ||
+			session.Start.Time.Hour != 8 || session.Start.Time.Minute != 30 ||
+			session.End.Time.Hour != 10 || session.End.Time.Minute != 30 ||
+			session.IANAName() != "America/Los_Angeles" {
+			t.Errorf("session %d = %v, want %s 08:30–10:30 Pacific", i+1, session, day)
+		}
+	}
+}
+
 // The saved Roxannemanning page independently advertises the date bounds,
 // two-hour Pacific clock interval and Thursday cadence. Until is the inclusive
 // series stop, not the end of one nine-month occurrence.

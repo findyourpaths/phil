@@ -856,8 +856,7 @@ func TestParse(t *testing.T) {
 			dt(DateForMar, TimeFor09PM, nil)),
 			skip: "parser: recurrence"},
 		// E2: Count + month range
-		{in: "5 Wednesdays February thru March", want: NewRangesWithStartEndDates(DateForFeb, DateForMar),
-			skip: "parser: recurrence"},
+		{in: "5 Wednesdays February thru March", want: NewRangesWithStartEndDates(DateForFeb, DateForMar)},
 		// E3: Similar to E1
 		{in: "Tuesdays and Thursdays February or March 6:30pm - 9:00pm", want: NewRangesWithStartEndDateTimes(
 			dt(DateForFeb, TimeFor06_30PM, nil),

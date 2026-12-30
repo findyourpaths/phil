@@ -3,6 +3,7 @@ package datetime
 import (
 	"slices"
 	"testing"
+	"time"
 )
 
 func TestSharedYearConjoinedDayGroups(t *testing.T) {
@@ -83,5 +84,28 @@ func TestCommaBeforeHoursKeepsItsDay(t *testing.T) {
 		if got := ranges.Items[0].Start.Date.String(); got != trial.day {
 			t.Errorf("%q starts on %s, want %s", trial.input, got, trial.day)
 		}
+	}
+}
+func TestThruPropagatesPrintedRangeYear(t *testing.T) {
+	opts := ParseOptions{MinDateTime: &DateTime{Date: &Date{Year: 2026, Month: time.December, Day: 29}}}
+	for _, trial := range []struct {
+		text, start, end string
+	}{
+		{"Wednesdays January 13 thru March 10,  2027", "2027-01-13", "2027-03-10"},
+		{"July 6 thru July 9, 2027", "2027-07-06", "2027-07-09"},
+	} {
+		t.Run(trial.text, func(t *testing.T) {
+			ranges, err := Parse(trial.text, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(ranges.Items) != 1 || ranges.Items[0].End == nil {
+				t.Fatalf("want one date range, got %v", ranges)
+			}
+			item := ranges.Items[0]
+			if item.Start.Date.String() != trial.start || item.End.Date.String() != trial.end {
+				t.Fatalf("range = %v, want %s through %s", item, trial.start, trial.end)
+			}
+		})
 	}
 }

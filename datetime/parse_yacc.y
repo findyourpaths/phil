@@ -236,6 +236,8 @@ DateTimeRanges:
   // A bounded weekday series advertises date bounds and session hours, then
   // the plural weekday cadence (the saved Roxannemanning Thursday class).
 | Date RangeSepPlus Date Time RangeSepPlus Time TimeZoneOpt WeekdayName {$$ = newBoundedWeeklyRanges($1, $3, $4, $6, $7, $8)}
+  // The same schedule can print the plural weekday before the bounds.
+| WeekdayName Date RangeSepPlus Date Time RangeSepPlus Time TimeZoneOpt {$$ = newBoundedWeeklyRanges($2, $4, $5, $7, $8, $1)}
   // "August 20-23, 2026 9:00-11:30am & 1:30-4:00pm PT": two sessions on each
   // day, which share the zone (the saved Roxannemanning retreat).
 | Date RangeSepPlus Day Year DayHours AND DayHours {$$ = newRangesOfDays($1, NewRawDateFromMDY(nil, $3, $4), $5, $7)}

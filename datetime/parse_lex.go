@@ -60,6 +60,12 @@ var weekdayCountRE = regexp.MustCompile(`(?i)\b\d+\s+((?:monday|tuesday|wednesda
 // Allows leading whitespace for cases where a noise word (e.g. "NEW") was already stripped.
 var weekdayPluralPrefixRE = regexp.MustCompile(`(?i)^\s*(?:mondays|tuesdays|wednesdays|thursdays|fridays|saturdays|sundays)(?:\s*[-,:]|\s+at\b|\s+)`)
 
+// Keep a leading plural weekday in the grammar when it introduces dated
+// bounds and session hours. A line break before the hours belongs to the range.
+var weekdayThenBoundsRE = regexp.MustCompile(`(?i)^(\s*[a-z]+days\s+` + monthNamesRE +
+	`\s+\d{1,2}\s*(?:-|–|—|\b(?:to|through|thru|till|until)\b)\s*` + monthNamesRE +
+	`\s+\d{1,2},?\s+\d{4})\s+(\d)`)
+
 // everyWeekdayRE matches "every WEEKDAY" (with optional "other" modifier) anywhere in the
 // input. In "every Wednesday from 9 - 12 pm beginning February 1st", the "every Wednesday"
 // is recurrence metadata. Stripping it leaves the time range + date which parses normally.
@@ -429,8 +435,15 @@ func preprocess(input string) preprocessResult {
 	recurrence := captureRecurrence(input)
 
 	// Strip patterns (weekday counts, plural prefixes, etc.).
+	boundedWeekly := weekdayThenBoundsRE.MatchString(input) && recurrence != nil
 	for _, sp := range stripPatterns {
+		if boundedWeekly && sp.re == weekdayPluralPrefixRE {
+			continue
+		}
 		input = sp.re.ReplaceAllString(input, sp.repl)
+	}
+	if boundedWeekly {
+		input = weekdayThenBoundsRE.ReplaceAllString(input, "$1 $2")
 	}
 
 	input = hourLetterRE.ReplaceAllString(input, "$1:$2")
@@ -638,7 +651,7 @@ func (l *datetimeLexer) Lex(lval *yySymType) int {
 				return STARTS
 			case "end", "ends":
 				return ENDS
-			case "through":
+			case "through", "thru":
 				return THROUGH
 			case "t":
 				return T
